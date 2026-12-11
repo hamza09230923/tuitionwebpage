@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { CheckCircle, GraduationCap, ArrowLeft } from 'lucide-react'
+import { CheckCircle, ArrowLeft } from 'lucide-react'
 import { trackPurchase } from '../utils/metaPixel'
+import BrandMark from '../components/BrandMark'
 
 function PaymentSuccess() {
   useEffect(() => {
@@ -35,7 +36,7 @@ function PaymentSuccess() {
           </Link>
         </div>
         <div className="mt-6 flex items-center justify-center gap-2 text-gray-500">
-          <GraduationCap className="h-5 w-5 text-blue-600" aria-hidden="true" />
+          <BrandMark className="h-5 w-5 rounded-md" />
           <span className="text-sm">MySchola</span>
         </div>
       </div>

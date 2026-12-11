@@ -290,7 +290,7 @@ a, button { -webkit-tap-highlight-color: transparent; }
 .site-nav .bg-blue-600 { background: var(--ms-blue) !important; border-radius: .8rem; min-height: 2.75rem; }
 .site-nav .bg-green-500 { background: #10a56a !important; border-radius: .8rem; min-height: 2.75rem; }
 .site-brand { display: inline-flex; align-items: center; gap: .6rem; color: var(--ms-ink); font-size: 1.55rem; font-weight: 800; text-decoration: none; white-space: nowrap; }
-.site-brand svg { width: 2.05rem; height: 2.05rem; color: var(--ms-blue); }
+.site-brand .brand-mark { width: 2.05rem; height: 2.05rem; border-radius: .55rem; object-fit: cover; }
 .nav-links { justify-content: center; }
 .nav-links > div { display: flex; align-items: center; justify-content: center; gap: clamp(1rem, 2.2vw, 2rem); }
 .nav-links a { color: #344760; font-size: .95rem; font-weight: 600; text-decoration: none; white-space: nowrap; transition: color .18s ease; }
@@ -411,7 +411,7 @@ a, button { -webkit-tap-highlight-color: transparent; }
   .site-nav-inner { gap: 1rem; }.hero-inner { grid-template-columns: 1fr; }.hero-copy { max-width: 48rem; margin: 0 auto; text-align: center; }.hero-copy > p { margin-left: auto; }.hero-visual { width: min(100%, 38rem); margin: 0 auto; }
 }
 @media (max-width: 640px) {
-  .cohort-banner { min-height: 2.6rem; font-size: .75rem; }.site-nav-inner { min-height: 4.25rem; width: min(100% - 1.25rem, 80rem); }.site-brand { font-size: 1.35rem; }.site-brand svg { width: 1.8rem; height: 1.8rem; }
+  .cohort-banner { min-height: 2.6rem; font-size: .75rem; }.site-nav-inner { min-height: 4.25rem; width: min(100% - 1.25rem, 80rem); }.site-brand { font-size: 1.35rem; }.site-brand .brand-mark { width: 1.8rem; height: 1.8rem; }
   .hero-section { padding-top: 3.5rem; }.hero-copy h1 { font-size: clamp(2.45rem, 12vw, 4rem); }.hero-visual { min-height: 19rem; transform: scale(.86); transform-origin: top center; margin-bottom: -2rem; }.hero-plan-card { top: 2rem; left: 5%; width: 90%; min-height: 13rem; padding: 1.15rem; }.hero-plan-card strong { font-size: 2.2rem; }.hero-plan-badge { padding: .65rem .7rem; }.hero-plan-badge-left { left: -1rem; bottom: 1.5rem; }.hero-plan-badge-right { right: -1rem; bottom: 3.5rem; }.hero-orbit-one { width: 20rem; height: 10rem; }.hero-orbit-two { width: 14rem; height: 19rem; }
   .parents-visual-card { min-height: 12rem; }.parents-stack { left: 8%; }.parents-check { right: .7rem; bottom: .7rem; }.comparison-visual { border-radius: .75rem; }.comparison-table { min-width: 43rem; padding: .6rem; }
   .marketing-shell .py-20, .public-page .py-20 { padding-top: 4rem; padding-bottom: 4rem; }
@@ -422,10 +422,10 @@ a, button { -webkit-tap-highlight-color: transparent; }
 
 /* Final visual corrections: keep the source comparison artwork and give it a real depth treatment. */
 .comparison-visual { overflow: hidden; }
-.comparison-3d-frame { position: relative; padding: clamp(.65rem, 2vw, 1.2rem); perspective: 1200px; background: linear-gradient(135deg, #f8fbff, #eaf2ff); transform-style: preserve-3d; }
-.comparison-3d-frame::before { content: ''; position: absolute; inset: 1.1rem; border: 1px solid rgba(20,93,255,.14); border-radius: .8rem; pointer-events: none; }
-.comparison-3d-frame img { position: relative; z-index: 1; display: block; width: 100%; height: auto; border-radius: .8rem; box-shadow: 0 18px 38px rgba(7,26,51,.16); transform: translateZ(18px); }
-.comparison-orbit { position: absolute; width: 70%; height: 70%; left: 15%; top: 15%; border: 1px solid rgba(20,93,255,.2); border-radius: 50%; transform: rotate(-18deg); pointer-events: none; }
+.comparison-3d-frame { position: relative; padding: 0; border: 0; background: transparent; box-shadow: none; perspective: none; transform-style: flat; }
+.comparison-3d-frame::before { display: none; }
+.comparison-3d-frame img { position: relative; z-index: 1; display: block; width: 100%; height: auto; border-radius: 0; box-shadow: none; transform: none; }
+.comparison-orbit { display: none; }
 .parents-stack { top: 3.5rem; width: 17rem; min-height: 6.1rem; height: auto; padding: .9rem 1rem; border-radius: .8rem; background: rgba(255,255,255,.94); box-shadow: 0 1rem 1rem rgba(4,22,58,.18); transform: rotate(-6deg) skewY(-2deg); color: var(--ms-ink); }
 .parents-stack::before, .parents-stack::after { content: ''; position: absolute; inset: .6rem -.7rem -.6rem .7rem; z-index: -1; border-radius: .8rem; background: rgba(255,255,255,.28); }
 .parents-stack::after { inset: 1.1rem -1.4rem -1.1rem 1.4rem; opacity: .25; }

@@ -135,6 +135,12 @@ const MARKETING_ROUTES = [
     fallback: '<main class="seo-fallback" data-page="package"><h1>GCSE Tuition Packages</h1><p>Compare MySchola tuition packages for Year 9, Year 10 and Year 11 students studying Maths, English and Science.</p><h2>Structured Support for Better Progress</h2><p>Packages include expert teaching, focused exam preparation, homework, feedback and clear communication for parents.</p><p><a href="/courses">See the GCSE courses</a> or <a href="/booking">book a free consultation</a> to discuss the best option for your child.</p></main>',
   },
   {
+    path: 'course',
+    title: 'GCSE Course Pricing | MySchola',
+    description: 'Choose a MySchola GCSE tuition course and compare pricing for Year 9, Year 10 and Year 11 students.',
+    fallback: '<main class="seo-fallback" data-page="course"><h1>GCSE Course Pricing</h1><p>Choose a MySchola tuition course for Year 9, Year 10 or Year 11 and compare packages for Maths, English and Science.</p><h2>Structured Support for Better Progress</h2><p>Courses include expert teaching, focused exam preparation, homework, feedback and clear communication for parents.</p><p><a href="/courses">See the GCSE courses</a> or <a href="/booking">book a free consultation</a> to discuss the best option for your child.</p></main>',
+  },
+  {
     path: 'booking',
     title: 'Book a Free GCSE Consultation | MySchola',
     description: 'Book a free consultation with MySchola to discuss your child\'s GCSE tuition needs and the right lesson pathway.',

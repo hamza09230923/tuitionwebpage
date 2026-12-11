@@ -3,11 +3,11 @@ import { useState, useEffect } from 'react'
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import SiteFooter from '../components/SiteFooter'
 import { Link } from 'react-router-dom'
+import BrandMark from '../components/BrandMark'
 import { 
   Clock, 
   Calendar, 
   BookOpen, 
-  GraduationCap, 
   MessageCircle,
   Users,
   Sparkles,
@@ -253,7 +253,7 @@ function Timetable() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="site-nav-inner">
             <div className="flex items-center">
-              <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <BrandMark className="h-8 w-8 rounded-lg" />
               <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
             </div>
 
@@ -580,7 +580,7 @@ function Timetable() {
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>

@@ -1,4 +1,4 @@
-import { Menu, X, BookOpen, Users, Award, ArrowRight, ArrowLeft, Check, Star, GraduationCap, Target, TrendingUp, Mail, Phone, Clock, ZoomIn, UserCheck, Lock, MessageCircle } from 'lucide-react'
+import { Menu, X, BookOpen, Users, Award, ArrowRight, ArrowLeft, Check, Star, Target, TrendingUp, Mail, Phone, Clock, ZoomIn, UserCheck, Lock, MessageCircle } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion'
 import { Link, useNavigate } from 'react-router-dom'
@@ -15,6 +15,7 @@ import parentTestimonialVideo from './testimonials/parentTestimonial.MP4'
 import studentTestimonialVideo from './testimonials/studentTestimonial.MP4'
 import benefitsComparisonGraphic from './assets/checklist.jpeg'
 import { trackLeadConsultation, trackLeadWhatsApp } from './utils/metaPixel'
+import BrandMark from './components/BrandMark'
 // University logos
 import nottinghamLogo from './university/nottingham-university-logo.png'
 import kingsCollegeLogo from './university/King\'s_College_London_logo.svg'
@@ -201,7 +202,7 @@ function Home() {
       <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="site-nav-inner">
-            <Link to="/" className="site-brand"><GraduationCap aria-hidden="true" /><span>MySchola</span></Link>
+            <Link to="/" className="site-brand"><BrandMark /><span>MySchola</span></Link>
 
             {/* Desktop Navigation */}
             <div className="nav-links hidden md:flex"><div>
@@ -215,11 +216,11 @@ function Home() {
             <div className="flex items-center justify-end">
               <div className="hidden md:flex nav-actions">
                 <Link
-                  to="/info-session?utm_source=website&utm_medium=header"
+                  to="/booking"
                   className="nav-info-session"
-                  aria-label="Book a free parent information session"
+                  aria-label="Book a consultation"
                 >
-                  Book a Free Session
+                  Book a Consultation
                 </Link>
                 <Link
                   to="/login"
@@ -265,11 +266,11 @@ function Home() {
               <a href="#testimonials" className="block px-3 py-2 text-gray-700 hover:bg-gray-50" role="menuitem">Testimonials</a>
               <Link to="/faqs" className="block px-3 py-2 text-gray-700 hover:bg-gray-50" role="menuitem">FAQ</Link>
               <Link
-                to="/info-session?utm_source=website&utm_medium=header"
+                to="/booking"
                 className="block px-3 py-2 bg-blue-600 text-white rounded-lg text-center hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
                 role="menuitem"
               >
-                Book a Free Session
+                Book a Consultation
               </Link>
               <Link
                 to="/login"
@@ -314,13 +315,13 @@ function Home() {
                 type="button"
                 onClick={goToBooking}
                 className="bg-blue-600 text-white px-6 sm:px-8 py-3 sm:py-4 rounded-lg text-base sm:text-lg font-semibold hover:bg-blue-700 active:bg-blue-800 transition inline-flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 min-h-[44px] touch-manipulation"
-                aria-label="Book a free consultation"
+                aria-label="Book a consultation"
               >
-                Book a Free Consultation
+                Book a Consultation
                 <ArrowRight className="ml-2 h-5 w-5 flex-shrink-0" aria-hidden="true" />
               </button>
                 <Link
-                to="/package"
+                to="/#subjects"
                 className="bg-white text-blue-700 border-2 border-blue-600 px-6 sm:px-8 py-3 sm:py-4 rounded-lg text-base sm:text-lg font-semibold hover:bg-blue-50 transition inline-flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 min-h-[44px]"
               >
                 Explore Our Tuition Packages
@@ -927,7 +928,7 @@ function Home() {
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>
@@ -937,10 +938,9 @@ function Home() {
                 <ul className="space-y-2 text-gray-400" role="list">
                   <li><a href="#home" className="hover:text-white transition">Home</a></li>
                   <li><Link to="/courses" className="hover:text-white transition">GCSE Courses</Link></li>
-                  <li><Link to="/package" className="hover:text-white transition">Tuition Package</Link></li>
                   <li><Link to="/timetable" className="hover:text-white transition">Lesson Timetable</Link></li>
                   <li><Link to="/careers" className="hover:text-white transition">Careers</Link></li>
-                  <li><Link to="/booking" className="hover:text-white transition">Book a Free Consultation</Link></li>
+                  <li><Link to="/booking" className="hover:text-white transition">Book a Consultation</Link></li>
               </ul>
             </div>
             <div>

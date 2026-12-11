@@ -2,9 +2,10 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import { ChevronDown, GraduationCap, Mail, Menu, MessageCircle, Phone, X } from 'lucide-react'
+import { ChevronDown, Mail, Menu, MessageCircle, Phone, X } from 'lucide-react'
 import { trackLeadWhatsApp } from '../utils/metaPixel'
 import SiteFooter from '../components/SiteFooter'
+import BrandMark from '../components/BrandMark'
 
 const faqGroups = [
   {
@@ -136,7 +137,7 @@ export default function FAQs() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="site-nav-inner">
               <Link to="/" className="flex items-center" aria-label="MySchola home">
-                <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
               </Link>
 
@@ -216,7 +217,7 @@ export default function FAQs() {
       <SiteFooter />
       <footer className="legacy-route-footer bg-gray-900 px-4 py-10 text-white sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-8 sm:grid-cols-3">
-          <div><div className="flex items-center"><GraduationCap className="h-7 w-7 text-blue-400" aria-hidden="true" /><span className="ml-2 text-xl font-bold">MySchola</span></div><p className="mt-3 text-sm text-gray-400">Expert GCSE tutoring for Years 9–11 via Zoom.</p></div>
+          <div><div className="flex items-center"><BrandMark className="h-7 w-7 rounded-lg" /><span className="ml-2 text-xl font-bold">MySchola</span></div><p className="mt-3 text-sm text-gray-400">Expert GCSE tutoring for Years 9–11 via Zoom.</p></div>
           <div><h2 className="font-semibold">Explore</h2><div className="mt-3 flex flex-col gap-2 text-sm text-gray-400"><Link to="/courses" className="hover:text-white">GCSE courses</Link><Link to="/package" className="hover:text-white">Tuition packages</Link><Link to="/timetable" className="hover:text-white">Lesson timetable</Link></div></div>
           <div><h2 className="font-semibold">Talk to us</h2><div className="mt-3 flex flex-col gap-2 text-sm text-gray-400"><a href="mailto:myscholauk@gmail.com" className="inline-flex items-center gap-2 hover:text-white"><Mail className="h-4 w-4" aria-hidden="true" />myscholauk@gmail.com</a><a href="tel:+447344193804" className="inline-flex items-center gap-2 hover:text-white"><Phone className="h-4 w-4" aria-hidden="true" />+44 7344 193804</a><a href="https://wa.me/447344193804" target="_blank" rel="noopener noreferrer" onClick={trackLeadWhatsApp} className="inline-flex items-center gap-2 text-green-400 hover:text-green-300"><MessageCircle className="h-4 w-4" aria-hidden="true" />WhatsApp support</a></div></div>
         </div>

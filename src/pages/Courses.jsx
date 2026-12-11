@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Menu, X, GraduationCap, MessageCircle, ArrowRight, ArrowLeft,
+  Menu, X, MessageCircle, ArrowRight, ArrowLeft,
   BookOpen, Users, Target, Clock, CheckCircle, PlayCircle, Star,
   Monitor, BarChart3, Award
 } from 'lucide-react'
@@ -14,6 +14,7 @@ import parentTestimonialVideo from '../testimonials/parentTestimonial.MP4'
 import studentTestimonialVideo from '../testimonials/studentTestimonial.MP4'
 import { trackLeadConsultation, trackLeadWhatsApp } from '../utils/metaPixel'
 import SiteFooter from '../components/SiteFooter'
+import BrandMark from '../components/BrandMark'
 
 function TestimonialVideo({ src, className }) {
   const videoRef = useRef(null)
@@ -192,7 +193,7 @@ function Courses() {
   }, [])
 
   const handleYearClick = (year) => {
-    navigate(`/package?year=${year}`)
+    navigate(`/course?year=${year}`)
   }
 
   return (
@@ -212,7 +213,7 @@ function Courses() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="site-nav-inner">
             <div className="flex items-center">
-              <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <BrandMark className="h-8 w-8 rounded-lg" />
               <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
             </div>
 
@@ -494,7 +495,7 @@ function Courses() {
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>

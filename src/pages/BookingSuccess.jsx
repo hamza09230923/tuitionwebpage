@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeft, CalendarCheck, GraduationCap } from 'lucide-react'
+import { ArrowLeft, CalendarCheck } from 'lucide-react'
 import BookingDetailsCard from '../components/BookingDetailsCard'
 import { getConsultationBooking } from '../utils/bookingStorage'
+import BrandMark from '../components/BrandMark'
 import { trackSchedule } from '../utils/metaPixel'
 
 function BookingSuccess() {
@@ -50,7 +51,7 @@ function BookingSuccess() {
         </div>
 
         <div className="mt-6 flex items-center justify-center gap-2 text-gray-500">
-          <GraduationCap className="h-5 w-5 text-blue-600" aria-hidden="true" />
+          <BrandMark className="h-5 w-5 rounded-md" />
           <span className="text-sm font-medium">MySchola</span>
         </div>
       </div>

@@ -1,8 +1,9 @@
 /* eslint-disable react/prop-types */
-import { GraduationCap, Menu, MessageCircle, X } from 'lucide-react'
+import { Menu, MessageCircle, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { trackLeadWhatsApp } from '../utils/metaPixel'
+import BrandMark from './BrandMark'
 
 function SiteHeader({ activePath = '' }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -22,7 +23,7 @@ function SiteHeader({ activePath = '' }) {
       <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="site-nav-inner">
-            <Link to="/" className="site-brand"><GraduationCap aria-hidden="true" /><span>MySchola</span></Link>
+            <Link to="/" className="site-brand"><BrandMark /><span>MySchola</span></Link>
             <div className="nav-links hidden md:flex"><div>
               {links.map(([href, label]) => href.startsWith('/#') ? <a key={label} href={href}>{label}</a> : <Link key={label} to={href} className={activePath === href ? 'active' : ''}>{label}</Link>)}
             </div></div>

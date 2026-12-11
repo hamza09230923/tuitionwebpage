@@ -18,6 +18,7 @@ const Webinar = lazy(() => import('./pages/Webinar'))
 const WebinarThanks = lazy(() => import('./pages/WebinarThanks'))
 const Courses = lazy(() => import('./pages/Courses'))
 const Package = lazy(() => import('./pages/Package'))
+const Course = lazy(() => import('./pages/Course'))
 const Timetable = lazy(() => import('./pages/Timetable'))
 const Resources = lazy(() => import('./pages/Resources'))
 const Books = lazy(() => import('./pages/Books'))
@@ -40,6 +41,7 @@ const ROUTE_TITLES = {
   '/login': 'Log in | MySchola',
   '/courses': 'GCSE Courses | MySchola',
   '/package': 'GCSE Tuition Packages | MySchola',
+  '/course': 'GCSE Course Pricing | MySchola',
   '/timetable': 'GCSE Tuition Timetable | MySchola',
   '/privacy-policy': 'Privacy Policy | MySchola',
   '/refund-cancellation-policy': 'Refund & Cancellation Policy | MySchola',
@@ -101,6 +103,7 @@ function RouteTransition() {
           <Route path={LEGACY_WEBINAR_THANKS_ROUTE} element={<WebinarThanks />} />
           <Route path="/courses" element={<Courses />} />
           <Route path="/package" element={<Package />} />
+          <Route path="/course" element={<Course />} />
           <Route path="/timetable" element={<Timetable />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/refund-cancellation-policy" element={<RefundCancellationPolicy />} />

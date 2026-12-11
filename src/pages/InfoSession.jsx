@@ -18,8 +18,8 @@ import './InfoSession.css'
 
 const TALLY_FORM_ID = import.meta.env.VITE_TALLY_INFO_SESSION_FORM_ID || 'WJ2E8k'
 const PAGE_URL = 'https://myschola.uk/info-session'
-const PAGE_TITLE = 'Book Your GCSE Trial Lesson | MySchola'
-const PAGE_DESCRIPTION = 'Book a free GCSE trial lesson to see how MySchola can help your child build confidence and improve grades.'
+const PAGE_TITLE = 'Book Your Free Consultation | MySchola'
+const PAGE_DESCRIPTION = 'Book a free consultation to see how MySchola can help your child build confidence and improve grades.'
 
 const videoTestimonials = [
   { src: studentTestimonialVideo, poster: studentTestimonialPoster, label: 'Student testimonial', caption: 'What learning with MySchola feels like' },
@@ -92,7 +92,7 @@ function InfoSession() {
 
     <header className="info-session-header">
       <Link to="/" className="info-session-brand" aria-label="MySchola home"><img src="/myschola-logo.png" alt="MySchola" /></Link>
-      <span className="info-session-header-note">Book your GCSE trial lesson</span>
+      <span className="info-session-header-note">Book your free consultation</span>
     </header>
 
     <main>
@@ -102,7 +102,7 @@ function InfoSession() {
             <span className="info-session-eyebrow">For parents of Year 9, 10 &amp; 11 students</span>
             <h1>A clearer route to stronger GCSE grades.</h1>
             <p>Tell us where your child is now. We will listen, answer your questions and explain the most suitable next step.</p>
-            <BookingButton className="hero-booking-button" onOpen={openBooking}>Book your Trial Lesson</BookingButton>
+            <BookingButton className="hero-booking-button" onOpen={openBooking}>Book your Free Consultation</BookingButton>
           </div>
           <div className="info-session-hero-video" aria-label="Parent testimonial video">
             <div className="hero-video-top"><span>REAL FAMILY EXPERIENCE</span><b>Parent testimonial</b></div>
@@ -136,7 +136,7 @@ function InfoSession() {
             <span className="section-kicker">TAKE THE NEXT STEP</span>
             <h3>Let&apos;s talk about what your child needs.</h3>
           </div>
-          <BookingButton onOpen={openBooking}>Book your Trial Lesson</BookingButton>
+          <BookingButton onOpen={openBooking}>Book your Free Consultation</BookingButton>
         </div>
       </section>
 
@@ -152,7 +152,7 @@ function InfoSession() {
             <span className="section-kicker">READY WHEN YOU ARE</span>
             <h3>Give your child a clearer next step.</h3>
           </div>
-          <BookingButton onOpen={openBooking}>Book your Trial Lesson</BookingButton>
+          <BookingButton onOpen={openBooking}>Book your Free Consultation</BookingButton>
         </div>
       </section>
 
@@ -181,7 +181,7 @@ function InfoSession() {
         </div>
         <div className="info-session-system-cta">
           <p>See how the system could support your child.</p>
-          <BookingButton onOpen={openBooking}>Book your Trial Lesson</BookingButton>
+          <BookingButton onOpen={openBooking}>Book your Free Consultation</BookingButton>
         </div>
       </section>
 
@@ -189,7 +189,7 @@ function InfoSession() {
 
     <SiteFooter showQuickLinks={false} showBookingLinks={false} />
     {showFloatingBooking && <div className="info-session-floating-cta">
-      <BookingButton className="floating-booking-button" onOpen={openBooking}>Book your Trial Lesson</BookingButton>
+      <BookingButton className="floating-booking-button" onOpen={openBooking}>Book your Free Consultation</BookingButton>
     </div>}
   </div>
 }

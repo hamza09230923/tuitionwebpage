@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { GraduationCap, ArrowLeft, Mail, Lock, Eye, EyeOff } from 'lucide-react'
+import { ArrowLeft, Mail, Lock, Eye, EyeOff } from 'lucide-react'
 import { auth, db } from './firebase'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { doc, getDoc } from 'firebase/firestore'
+import BrandMark from './components/BrandMark'
 
 function Login() {
   const [error, setError] = useState('')
@@ -109,7 +110,7 @@ function Login() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         <div className="flex justify-center">
             <Link to="/" className="flex items-center">
-                <GraduationCap className="h-12 w-12 text-blue-600" />
+                <BrandMark className="h-12 w-12 rounded-xl" />
                 <span className="ml-2 text-3xl font-bold text-gray-900">MySchola</span>
             </Link>
         </div>

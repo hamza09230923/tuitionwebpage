@@ -1,8 +1,9 @@
 import { useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, GraduationCap } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import CalInlineEmbed from '../components/CalInlineEmbed'
 import { normalizeCalBooking, saveConsultationBooking } from '../utils/bookingStorage'
+import BrandMark from '../components/BrandMark'
 function Booking() {
   const navigate = useNavigate()
 
@@ -16,7 +17,7 @@ function Booking() {
       <div className="mx-auto max-w-5xl">
         <div className="mb-6 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-blue-100">
-            <GraduationCap className="h-10 w-10 text-blue-600" aria-hidden="true" />
+            <BrandMark className="h-10 w-10 rounded-xl" />
           </div>
           <h1 className="text-3xl font-bold text-gray-900">Book Your Free Consultation</h1>
           <p className="mt-2 text-gray-600">
