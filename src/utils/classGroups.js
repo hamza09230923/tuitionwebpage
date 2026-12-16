@@ -2,8 +2,8 @@ import { getCanonicalSubjectName, isCrashCourseSubject } from './subjectMetadata
 
 export const FOUNDATION_TIER_ZOOM_LINKS = {
   biology: 'https://us06web.zoom.us/j/81397109206',
-  chemistry: 'https://us06web.zoom.us/j/89250640537',
-  physics: 'https://us06web.zoom.us/j/89820960530',
+  chemistry: 'https://us06web.zoom.us/j/89820960530',
+  physics: 'https://us06web.zoom.us/j/89250640537',
   maths: 'https://us06web.zoom.us/j/88584874798',
   english_lang: 'https://us06web.zoom.us/j/89020463558',
   english_lit: 'https://us06web.zoom.us/j/83496181405'
