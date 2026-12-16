@@ -13,8 +13,9 @@ const assertR2FileType = ({ uploadType, fileName, contentType }) => {
   if (!['homework', 'recording', 'resource'].includes(type)) {
     throw new Error('uploadType must be homework, recording, or resource')
   }
+  const hasVideoExtension = Object.hasOwn(VIDEO_TYPES, extension)
   if (type === 'homework') {
-    const isVideo = Object.hasOwn(VIDEO_TYPES, extension) &&
+    const isVideo = hasVideoExtension &&
       (!mime || mime === 'application/octet-stream' || mime.startsWith('video/'))
     if (!DOCUMENT_EXTENSIONS.has(extension) && !isVideo) {
       throw new Error('Homework must be a PDF, Office document or video (MP4, WebM, MOV, M4V, AVI or MKV)')
@@ -23,7 +24,8 @@ const assertR2FileType = ({ uploadType, fileName, contentType }) => {
   if (type === 'resource' && !DOCUMENT_EXTENSIONS.has(extension)) {
     throw new Error('Learning resources must be PDF or Office documents')
   }
-  if (type === 'recording' && mime && !mime.startsWith('video/')) {
+  const isGenericVideo = mime === 'application/octet-stream' && hasVideoExtension
+  if (type === 'recording' && mime && !mime.startsWith('video/') && !isGenericVideo) {
     throw new Error('Lessons must be uploaded as video files')
   }
 }

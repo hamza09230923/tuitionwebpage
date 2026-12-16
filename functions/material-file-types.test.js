@@ -21,6 +21,16 @@ test('unsupported homework, document-only resources and video-only lessons stay 
     { uploadType: 'homework', fileName: 'script.mp4', contentType: 'text/html' },
     { uploadType: 'resource', fileName: 'lesson.mp4', contentType: 'video/mp4' },
     { uploadType: 'recording', fileName: 'worksheet.pdf', contentType: 'application/pdf' },
+    { uploadType: 'recording', fileName: 'worksheet.pdf', contentType: 'application/octet-stream' },
+    { uploadType: 'recording', fileName: 'script.mp4', contentType: 'text/html' },
     { uploadType: 'unknown', fileName: 'worksheet.pdf' }
   ]) assert.throws(() => assertR2FileType(payload))
+})
+
+test('recordings accept supported videos marked as generic files', () => {
+  for (const [fileName, expectedType] of [['lesson.MP4', 'video/mp4'], ['lesson.mov', 'video/quicktime']]) {
+    const contentType = 'application/octet-stream'
+    assert.doesNotThrow(() => assertR2FileType({ uploadType: 'recording', fileName, contentType }))
+    assert.equal(resolveR2ContentType(fileName, contentType), expectedType)
+  }
 })
