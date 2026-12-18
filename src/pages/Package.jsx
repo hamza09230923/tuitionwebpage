@@ -1050,7 +1050,6 @@ function Package({ coursePage = false }) {
               <h4 className="font-semibold mb-4">Contact</h4>
               <ul className="space-y-2 text-gray-400" role="list">
                 <li><a href="mailto:support@myschola.uk" className="hover:text-white transition">support@myschola.uk</a></li>
-                <li><a href="tel:+447344193804" className="hover:text-white transition">+44 7344 193804</a></li>
                 <li>
                   <a
                     href="https://wa.me/447344193804"

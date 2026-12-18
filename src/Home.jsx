@@ -1,4 +1,4 @@
-import { Menu, X, BookOpen, Users, Award, ArrowRight, ArrowLeft, Check, Star, Target, TrendingUp, Mail, Phone, Clock, ZoomIn, UserCheck, Lock, MessageCircle } from 'lucide-react'
+import { Menu, X, BookOpen, Users, Award, ArrowRight, ArrowLeft, Check, Star, Target, TrendingUp, Clock, ZoomIn, UserCheck, Lock, MessageCircle } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion'
 import { Link, useNavigate } from 'react-router-dom'
@@ -895,30 +895,6 @@ function Home() {
       </>
       )}
 
-      {/* Contact Section */}
-      <DeferredSection id="contact" className="py-20 px-4 sm:px-6 lg:px-8 bg-gray-50" aria-labelledby="contact-heading">
-        <div className="max-w-4xl mx-auto">
-          <h2 id="contact-heading" className="text-4xl font-bold text-center mb-12">Get in Touch</h2>
-          <div className="grid md:grid-cols-2 gap-8">
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <Mail className="h-6 w-6 text-blue-600 mb-3" aria-hidden="true" />
-              <h3 className="text-xl font-semibold mb-2">Email Us</h3>
-              <a href="mailto:myscholauk@gmail.com" className="text-gray-600 hover:text-blue-600 transition">
-                myscholauk@gmail.com
-              </a>
-            </div>
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <Phone className="h-6 w-6 text-blue-600 mb-3" aria-hidden="true" />
-              <h3 className="text-xl font-semibold mb-2">Call Us</h3>
-              <a href="tel:+447344193804" className="text-gray-600 hover:text-blue-600 transition">
-                +44 7344 193804
-              </a>
-              <p className="text-sm text-gray-500 mt-1">Mon-Fri 9am-6pm</p>
-            </div>
-          </div>
-        </div>
-      </DeferredSection>
-
       </main>
       
       <SiteFooter />
@@ -954,8 +930,7 @@ function Home() {
             <div>
               <h4 className="font-semibold mb-4">Contact</h4>
               <ul className="space-y-2 text-gray-400" role="list">
-                <li><a href="mailto:myscholauk@gmail.com" className="hover:text-white transition">myscholauk@gmail.com</a></li>
-                <li><a href="tel:+447344193804" className="hover:text-white transition">+44 7344 193804</a></li>
+                <li><a href="mailto:contact@myschola.uk" className="hover:text-white transition">contact@myschola.uk</a></li>
                 <li>
                   <a
                     href="https://wa.me/447344193804"
