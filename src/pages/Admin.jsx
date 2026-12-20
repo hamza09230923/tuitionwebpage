@@ -1,5 +1,5 @@
 import SchoolAdmin from '../components/SchoolAdmin'
-import ClassRegister from '../components/ClassRegister'
+import TutorPanel from '../components/TutorPanel'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
@@ -242,37 +242,6 @@ const TUTOR_HANDBOOK_FULL_SECTIONS = [
     ]
   }
 ]
-
-function renderTutorHandbookPanel(onOpen, isOpen) {
-  return (
-    <section className="mb-6 rounded-xl border border-blue-100 border-l-4 border-l-blue-600 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="tutor-handbook-panel-title">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 ring-1 ring-blue-100">
-            <BookOpen className="h-5 w-5 text-blue-600" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-blue-700">Tutor resources</p>
-              <span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700">Quick reference</span>
-            </div>
-            <h2 id="tutor-handbook-panel-title" className="mt-1 text-xl font-bold tracking-tight text-gray-900">MySchola Tutor Handbook</h2>
-            <p className="mt-1 text-sm text-gray-600">A short guide to planning lessons, recordings and getting support.</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-expanded={isOpen}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2"
-        >
-          Open handbook
-          <ExternalLink className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-    </section>
-  )
-}
 
 const getHiddenRecordingIds = (student) => {
   const hiddenIds = Array.isArray(student?.hiddenRecordingIds) ? student.hiddenRecordingIds : []
@@ -517,7 +486,7 @@ function Admin() {
   const [migrationLoading, setMigrationLoading] = useState(false)
   const [migrationSummary, setMigrationSummary] = useState(null)
   const [openingMaterialKey, setOpeningMaterialKey] = useState('')
-  const [copiedZoomClassId, setCopiedZoomClassId] = useState('')
+  const [rosterRefresh, setRosterRefresh] = useState(0)
   const isAdmin = userRole === 'admin'
   const isTeacher = userRole === 'teacher'
 
@@ -599,7 +568,7 @@ function Admin() {
     return () => {
       cancelled = true
     }
-  }, [authenticated, isTeacher, teacherProfile])
+  }, [authenticated, isTeacher, teacherProfile, rosterRefresh])
 
   useEffect(() => {
     if (isTeacher) setTeacherResources([])
@@ -737,6 +706,7 @@ function Admin() {
         if (adminDoc.exists() || teacherDoc?.exists()) {
           setAuthenticated(true)
           setUserRole(adminDoc.exists() ? 'admin' : 'teacher')
+          setActiveTab(adminDoc.exists() ? 'recording' : 'students')
           setTeacherProfile(teacherDoc?.exists() ? teacherDoc.data() : null)
         } else {
           setAuthenticated(false)
@@ -1901,6 +1871,34 @@ function Admin() {
     }
   }
 
+  const signOut = async () => {
+    await auth.signOut()
+    navigate('/login', { replace: true })
+  }
+
+  const changeTutorTab = (next, subjectId = selectedSubject) => {
+    const hasDraft = (activeTab === 'recording' && (recordingFile || recordingTitle)) ||
+      (activeTab === 'homework' && (homeworkFile || homeworkTitle || homeworkDescription || homeworkDueDate)) ||
+      (activeTab === 'resource' && (resourceFile || resourceTitle || resourceDescription || resourceType || resourceTopic))
+    if (hasDraft && !window.confirm('Discard this unfinished upload?')) return
+    if (hasDraft) {
+      setRecordingTitle('')
+      setRecordingFile(null)
+      setHomeworkTitle('')
+      setHomeworkDescription('')
+      setHomeworkDueDate('')
+      setHomeworkFile(null)
+      setResourceTitle('')
+      setResourceDescription('')
+      setResourceType('')
+      setResourceTopic('')
+      setResourceFile(null)
+    }
+    setMessage('')
+    setSelectedSubject(subjectId)
+    setActiveTab(next)
+  }
+
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -1918,22 +1916,32 @@ function Admin() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className={`${activeTab === 'school' ? 'max-w-6xl' : 'max-w-4xl'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
-        {isTeacher && renderTutorHandbookPanel(() => setShowTutorHandbook(true), showTutorHandbook)}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+      <div className={`${isTeacher || activeTab === 'school' ? 'max-w-6xl' : 'max-w-4xl'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
+        {isTeacher && <TutorPanel
+          name={teacherProfile?.name || teacherProfile?.displayName}
+          classes={teacherClasses}
+          rosters={teacherRosters}
+          loading={teacherRostersLoading}
+          retry={() => setRosterRefresh(value => value + 1)}
+          selectedSubject={selectedSubject}
+          chooseClass={id => changeTutorTab('students', id)}
+          tab={activeTab}
+          changeTab={changeTutorTab}
+          canUpload={teacherCanUpload}
+          canViewHomework={canViewHomework}
+          canViewResources={canManageClassMaterials}
+          busy={loading}
+          openHandbook={() => setShowTutorHandbook(true)}
+          signOut={signOut}
+        />}
+        {isAdmin && <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
           <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-gray-900">{isAdmin ? 'Admin Panel' : 'Teacher Panel'}</h1>
-            <button
-              onClick={async () => {
-                await auth.signOut()
-                navigate('/login', { replace: true })
-              }}
-              className="text-gray-600 hover:text-gray-900 underline text-sm"
-            >
+            <h1 className="text-2xl font-bold text-gray-900">Admin Panel</h1>
+            <button onClick={signOut} className="text-gray-600 hover:text-gray-900 underline text-sm">
               Sign out
             </button>
           </div>
-          {isAdmin && activeTab !== 'school' && (
+          {activeTab !== 'school' && (
             <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
               <p className="font-medium">R2 migration</p>
               <p className="mt-1">Check old files first. Only non-combined material uploaded in the last 30 days, with a complete subject, exam-board and tier route, can be copied privately without changing student access.</p>
@@ -1962,89 +1970,7 @@ function Admin() {
               )}
             </div>
           )}
-          {isTeacher && (
-            <>
-              <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
-                {canManageClassMaterials
-                  ? 'You can view recordings, homework and resources, and upload materials for your assigned classes. Uploads are published to your class automatically.'
-                  : 'You can upload recordings for your assigned classes. The MySchola team assigns homework.'}
-              </div>
-              <section className="mt-4 rounded-xl border border-gray-200 bg-white p-5" aria-labelledby="teacher-classes-heading">
-                <h2 id="teacher-classes-heading" className="text-lg font-semibold text-gray-900">
-                  Your classes and Zoom links
-                </h2>
-                <p className="mt-1 text-sm text-gray-600">
-                  Your assigned subjects, exam boards, and class meeting links.
-                </p>
-                {teacherClasses.length === 0 ? (
-                  <p className="mt-4 text-sm text-gray-600">No classes are assigned to this account.</p>
-                ) : (
-                  <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-                    {teacherClasses.map((classItem) => (
-                      <li key={classItem.id} className="rounded-lg border border-gray-200 p-4">
-                        <h3 className="font-semibold text-gray-900">{classItem.name}</h3>
-                        <button type="button" onClick={() => { setSelectedSubject(classItem.id); setActiveTab('manage') }}
-                          className="mt-2 text-sm font-medium text-indigo-700 hover:underline">Open class materials</button>
-                        <p className="mt-1 text-sm text-gray-600">
-                          {[classItem.tier, classItem.examBoard].filter(Boolean).join(' · ') || 'Class details unavailable'}
-                        </p>
-                        {classItem.timetable && <p className="mt-1 font-medium text-indigo-800">{classItem.timetable}</p>}
-                        {classItem.zoomLink ? (
-                          <div className="mt-3 space-y-2">
-                            {isTeacher && (
-                              <div>
-                                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Zoom link</p>
-                                <a
-                                  href={classItem.zoomLink}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="break-all text-sm text-indigo-700 hover:underline"
-                                >
-                                  {classItem.zoomLink}
-                                </a>
-                              </div>
-                            )}
-                            <div className="flex flex-wrap gap-2">
-                              <a
-                                href={classItem.zoomLink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-                              >
-                                <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                                Join Zoom class
-                              </a>
-                              {isTeacher && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await navigator.clipboard.writeText(classItem.zoomLink)
-                                      setCopiedZoomClassId(classItem.id)
-                                    } catch {
-                                      setMessage('Could not copy the Zoom link. Select the link above to copy it.')
-                                    }
-                                  }}
-                                  className="rounded-md border border-indigo-300 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
-                                >
-                                  {copiedZoomClassId === classItem.id ? 'Copied' : 'Copy link'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ) : (
-                          <p className="mt-3 text-sm text-amber-700">Zoom link not set for this class.</p>
-                        )}
-                        <ClassRegister key={classItem.id + classItem.tier + classItem.examBoard}
-                          loading={teacherRostersLoading} roster={teacherRosters[classItem.id]} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </>
-          )}
-        </div>
+        </div>}
 
         {isTeacher && showTutorHandbook && (
           <div
@@ -2121,8 +2047,8 @@ function Admin() {
           </div>
         )}
 
-        {/* Tabs */}
-        <div className="flex gap-2 mb-6 flex-wrap">
+        {/* Admin tabs */}
+        {isAdmin && <div className="flex gap-2 mb-6 flex-wrap">
           {isAdmin && <button onClick={() => setActiveTab('school')}
             className={`flex items-center gap-2 rounded-lg px-4 py-2 font-medium ${activeTab === 'school' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
             <Users className="h-4 w-4" />Students &amp; Classes
@@ -2173,12 +2099,6 @@ function Admin() {
             <Video className="h-4 w-4" />
             Manage Recordings
           </button>
-          {canManageClassMaterials && (
-            <button onClick={() => setActiveTab('view-resources')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${activeTab === 'view-resources' ? 'bg-amber-700 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
-              <BookOpen className="h-4 w-4" />View Resources
-            </button>
-          )}
           {canViewHomework && (
             <button
               onClick={() => setActiveTab('manage-homework')}
@@ -2214,7 +2134,7 @@ function Admin() {
             <Users className="h-4 w-4" />
             Class groups
           </button>
-        </div>
+        </div>}
 
         {message && (
           <div className={`mb-6 p-4 rounded-lg ${
@@ -2228,7 +2148,7 @@ function Admin() {
 
         {/* Subject Selection */}
         {activeTab === 'school' && isAdmin && <SchoolAdmin />}
-        {!['class-groups', 'school'].includes(activeTab) && (
+        {isAdmin && !['class-groups', 'school'].includes(activeTab) && (
         <div className={`rounded-lg shadow-sm border p-6 mb-6 ${
           activeTab === 'view-submissions'
             ? 'bg-purple-50 border-purple-200'
@@ -2439,9 +2359,9 @@ function Admin() {
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 className="text-xl font-semibold text-gray-900">Manage Recordings</h2>
+                <h2 className="text-xl font-semibold text-gray-900">{isTeacher ? 'Class recordings' : 'Manage Recordings'}</h2>
                 <p className="text-sm text-gray-600 mt-1">
-                  Review recordings and check each student&apos;s course tier and access below.
+                  {isTeacher ? 'Open a recording to review the lesson.' : 'Review recordings and check student access below.'}
                 </p>
               </div>
               {!isAdmin && (
@@ -2620,9 +2540,9 @@ function Admin() {
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 className="text-xl font-semibold text-gray-900">Manage Homework</h2>
+                <h2 className="text-xl font-semibold text-gray-900">{isTeacher ? 'Class homework' : 'Manage Homework'}</h2>
                 <p className="text-sm text-gray-600 mt-1">
-                  Review homework and check each student&apos;s course tier and access below.
+                  {isTeacher ? 'View assignments and due dates for this class.' : 'Review homework and check student access below.'}
                 </p>
               </div>
             </div>

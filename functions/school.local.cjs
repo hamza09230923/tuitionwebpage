@@ -21,7 +21,7 @@ const db = admin.firestore()
 const auth = admin.auth()
 const password = 'Local-only-1234'
 const english = { subjectId: 'english_lit_001', tier: null, examBoard: 'AQA', grade: '6', texts: 'Macbeth', poems: 'Ozymandias' }
-const maths = { subjectId: 'maths_001', tier: 'Higher', examBoard: 'Edexcel', grade: '7' }
+const maths = { subjectId: 'maths_001', tier: 'Higher', examBoard: 'Edexcel', grade: '7', notes: 'Practise factorising quadratics' }
 const failures = []
 let baseUrl
 
@@ -160,7 +160,7 @@ async function run() {
     const second = await success(other, 'getTeacherClassRoster', { subjectId: english.subjectId })
     assert.ok(second.students.some(s => s.id === uid && s.poems === english.poems))
     panel = await renderTutor(tutor)
-    await panel.until(() => panel.queryByText(input.name))
+    await panel.until(() => panel.queryByLabelText('View profile for ' + input.name))
   })
   await check(5, 'read-only academic profile', async () => {
     const [profile] = await roster(tutor)
@@ -168,8 +168,10 @@ async function run() {
     assert.equal(profile.email, undefined)
     assert.equal(profile.subjectSettings, undefined)
     await denied(updateDoc(doc(tutor.db, 'students', uid), { name: 'Edited' }))
-    panel.fireEvent.click(panel.getByText(input.name))
+    panel.fireEvent.click(panel.getByLabelText('View profile for ' + input.name))
     await panel.until(() => panel.queryByText('7', { selector: 'dd' }))
+    assert.ok(panel.getByText(maths.notes))
+    assert.ok(!panel.container.textContent.includes(english.poems))
     assert.ok(!panel.container.textContent.includes(input.email))
   })
   await check(6, 'unassigned profile denied', async () => {
@@ -240,7 +242,7 @@ async function run() {
     assert.ok((await getDoc(doc(old.db, 'recordings', 'old'))).exists())
     assert.ok((await roster(tutor)).some(s => s.name === 'Legacy'))
     await manage({ ...input, name: 'Legacy Edited', uid: legacy.uid, email: legacy.email, classes: [maths] })
-    await panel.until(() => panel.queryByText('Legacy Edited'))
+    await panel.until(() => panel.queryByLabelText('View profile for Legacy Edited'))
     const current = (await ref.get()).data()
     assert.equal(current.subjectSettings[maths.subjectId].legacyValue, 42)
     assert.deepEqual(current.hiddenRecordingIds, ['hidden'])
