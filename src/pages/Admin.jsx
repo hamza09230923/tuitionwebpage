@@ -2446,7 +2446,7 @@ function Admin() {
               </div>
               {!isAdmin && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-md px-3 py-2">
-                  You can delete your own uploads.
+                  Only administrators can delete recordings.
                 </div>
               )}
             </div>
@@ -2597,7 +2597,7 @@ function Admin() {
                           )}
                         </div>
 
-                        {canDelete(recording) && (
+                        {isAdmin && (
                           <button
                             onClick={() => handleDeleteRecording(recording.id, recording.title, getRecordingCollection(recording))}
                             disabled={deletingRecordingId === getRecordingDeleteKey(recording.id, getRecordingCollection(recording))}

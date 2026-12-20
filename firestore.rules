@@ -151,8 +151,7 @@ service cloud.firestore {
             resource.data.date >= teacherProfile().recordingsVisibleAfter)) || (
         isEnrolledIn(resource.data.subjectId)
       );
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin() || ownsUpload();
+      allow create, update, delete: if isAdmin();
     }
 
     match /studentRecordings/{recordingId} {

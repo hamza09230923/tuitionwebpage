@@ -14,7 +14,8 @@ const assigned = (t, course) => t.subjects?.includes(course.subjectId) &&
   courseKey(teacherRoute(t, course.subjectId)) === courseKey(course)
 const courseId = c => c.subjectId + ':' + courseKey(c)
 const courseTitle = c => [c.name || c.subjectId, c.examBoard, c.tier || 'All levels'].join(' · ')
-const tutorNames = (teachers, c) => teachers.filter(t => assigned(t, c)).map(label).join(', ') || 'No tutor assigned'
+const tutorNames = (teachers, c) => teachers === null ? 'Tutor list unavailable'
+  : teachers.filter(t => assigned(t, c)).map(label).join(', ') || 'No tutor assigned'
 
 function listClasses(subjects, teachers, students) {
   const classes = new Map()
@@ -146,23 +147,35 @@ export default function SchoolAdmin() {
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState(null)
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    const unsub = ['students', 'teachers', 'subjects'].map(name => onSnapshot(collection(db, name), snapshot => {
+    const unsub = ['students', 'teachers', 'subjects'].map(name => onSnapshot(collection(db, name), { includeMetadataChanges: true }, snapshot => {
+      if (snapshot.metadata.fromCache) return
       const rows = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
       setData(old => ({ ...old, [name]: rows }))
-    }, err => setError(err.message)))
+    }, err => {
+      if (name === 'teachers' && err.code === 'permission-denied') {
+        setData(old => ({ ...old, teachers: null }))
+        setTab('Students')
+        setDraft(null)
+      } else {
+        setLoadError('Could not load ' + name + '. ' + err.message)
+      }
+    }))
     return () => unsub.forEach(stop => stop())
   }, [])
 
   const start = next => { setDraft(next); setError(''); setNotice('') }
   const patch = changes => setDraft(old => ({ ...old, ...changes }))
   const { students, teachers, subjects } = data
-  if (!students || !teachers || !subjects) return <p role="status">{error || 'Loading accounts…'}</p>
+  if (loadError) return <p role="alert">{loadError}</p>
+  if (!students || teachers === undefined || !subjects) return <p role="status">Loading accounts…</p>
+  const readOnly = teachers === null
   const available = subjects.filter(s => !isCrashCourseSubject(s))
-  const classes = listClasses(available, teachers, students)
+  const classes = listClasses(available, teachers || [], students)
   const matches = text => text.toLowerCase().includes(query.trim().toLowerCase())
   const rows = (tab === 'Classes' ? classes : tab === 'Tutors' ? teachers : students)
     .filter(row => matches(tab === 'Classes' ? courseTitle(row) + ' ' + tutorNames(teachers, row) : label(row) + ' ' + row.email))
@@ -177,6 +190,7 @@ export default function SchoolAdmin() {
     ...c, tutorIds: c ? teachers.filter(t => assigned(t, c)).map(t => t.id) : [] })
 
   async function save(remove = false) {
+    if (readOnly) return
     const student = draft.action === 'saveStudent'
     if (remove && !window.confirm(student
       ? 'Delete ' + draft.name + ' permanently? This removes the login, profile, class memberships, personal materials and submissions.'
@@ -198,29 +212,33 @@ export default function SchoolAdmin() {
   }
 
   return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+    {readOnly && <div role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+      <strong>Read-only access.</strong> This Firebase project restricts the tutor list. You can view students and classes, but editing and tutor assignments are unavailable.
+      {import.meta.env.DEV && <> For local testing with sample accounts, run <code>npm run dev:school</code>.</>}
+    </div>}
     <nav className="mb-5 flex flex-wrap gap-2" aria-label="School administration">
-      {['Students', 'Classes', 'Tutors'].map(name => <button key={name} disabled={saving} aria-pressed={name === tab}
+      {(readOnly ? ['Students', 'Classes'] : ['Students', 'Classes', 'Tutors']).map(name => <button key={name} disabled={saving} aria-pressed={name === tab}
         className={tab === name ? primary : secondary} onClick={() => { start(null); setTab(name); setQuery('') }}>{name}</button>)}
     </nav>
     {notice && <p className="mb-3 text-sm text-green-800" role="status">{notice}</p>}
     {draft ? <form className="space-y-4" onSubmit={e => { e.preventDefault(); save() }}>
-      <h2 className="text-xl font-bold">{draft.uid || draft.editing ? 'Edit' : 'New'} {tab === 'Students' ? 'student' : tab === 'Classes' ? 'class' : 'tutor account'}</h2>
-      <fieldset disabled={saving} className="space-y-4">
+      <h2 className="text-xl font-bold">{readOnly ? 'View' : draft.uid || draft.editing ? 'Edit' : 'New'} {tab === 'Students' ? 'student' : tab === 'Classes' ? 'class' : 'tutor account'}</h2>
+      <fieldset disabled={saving || readOnly} className="space-y-4">
         {tab === 'Classes' ? <ClassFields {...{ draft, patch, subjects: available, teachers }} /> : <AccountFields {...{ draft, patch }} />}
         {tab === 'Students' && <Enrolments {...{ draft, patch, classes, teachers }} />}
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <div className="flex flex-wrap gap-2">
+      {readOnly ? <button type="button" className={secondary} onClick={() => start(null)}>Back to students</button> : <div className="flex flex-wrap gap-2">
         <button className={primary} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
         <button type="button" className={secondary} disabled={saving} onClick={() => start(null)}>Cancel</button>
         {(draft.uid || draft.editing) && <button type="button" disabled={saving} onClick={() => save(true)}
           className="ml-auto text-sm font-semibold text-red-700">{draft.uid ? 'Delete student account' : 'Remove class'}</button>}
-      </div>
+      </div>}
     </form> : <>
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <div className="min-w-0 flex-1"><Input title={'Search ' + tab.toLowerCase()} value={query} change={setQuery} type="search" /></div>
-        {tab === 'Students' && <button className={primary} onClick={() => editStudent()}>+ Student</button>}
-        {tab === 'Classes' && <button className={primary} onClick={() => editClass()}>+ Class</button>}
+        {!readOnly && tab === 'Students' && <button className={primary} onClick={() => editStudent()}>+ Student</button>}
+        {!readOnly && tab === 'Classes' && <button className={primary} onClick={() => editClass()}>+ Class</button>}
         {tab === 'Tutors' && <button className={primary} onClick={() => newTutor()}>+ Tutor</button>}
       </div>
       {tab === 'Tutors' && <div className="mb-3 flex flex-wrap gap-2">
@@ -237,7 +255,8 @@ export default function SchoolAdmin() {
                 students.filter(s => s.subjects?.includes(row.subjectId) && courseKey(s.subjectSettings?.[row.subjectId]) === courseKey(row)).length + ' students'
               : row.email + ' · ' + (row.subjects?.length || 0) + ' subjects'}</p>
           </div>
-          {tab !== 'Tutors' && <button className={secondary} onClick={() => tab === 'Classes' ? editClass(row) : editStudent(row)}>Edit</button>}
+          {tab === 'Students' && <button className={secondary} onClick={() => editStudent(row)}>{readOnly ? 'View' : 'Edit'}</button>}
+          {!readOnly && tab === 'Classes' && <button className={secondary} onClick={() => editClass(row)}>Edit</button>}
         </li>)}
       </ul>
     </>}
