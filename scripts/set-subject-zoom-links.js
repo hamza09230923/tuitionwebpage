@@ -9,7 +9,7 @@ import { doc, getDocFromServer, getFirestore, serverTimestamp, writeBatch } from
 import { FOUNDATION_TIER_ZOOM_LINKS } from '../src/utils/classGroups.js'
 
 const SUBJECT_ZOOM_LINKS = {
-  biology_001: 'https://us06web.zoom.us/j/89121648473',
+  biology_001: 'https://us06web.zoom.us/j/85353031553',
   english_lang_001: 'https://us06web.zoom.us/j/89020463558',
   english_lit_001: 'https://us06web.zoom.us/j/83496181405',
   chemistry_001: 'https://us06web.zoom.us/j/82539769232',

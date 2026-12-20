@@ -13,7 +13,7 @@ export const FOUNDATION_TIER_ZOOM_LINKS = {
 }
 
 export const HIGHER_TIER_ZOOM_LINKS = {
-  biology: 'https://us06web.zoom.us/j/89121648473',
+  biology: 'https://us06web.zoom.us/j/85353031553',
   chemistry: 'https://us06web.zoom.us/j/82539769232',
   physics: 'https://us06web.zoom.us/j/89245151127',
   maths: 'https://us06web.zoom.us/j/84989135376',

@@ -138,7 +138,7 @@ const defaultSubjects = [
     id: 'biology_001',
     name: 'Biology',
     description: 'GCSE Biology',
-    zoomLink: 'https://us06web.zoom.us/j/89121648473'
+    zoomLink: 'https://us06web.zoom.us/j/85353031553'
   },
   {
     id: 'chemistry_001',

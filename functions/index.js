@@ -10,6 +10,7 @@ const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/clien
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner')
 const { assertTeacherClassMaterialAccess, canManageClassMaterials } = require('./teacher-material-access')
 const { assertR2FileType, resolveR2ContentType } = require('./material-file-types')
+const hamzaZoom = require('./hamza-zoom-recordings')
 
 admin.initializeApp()
 
@@ -25,8 +26,9 @@ const getDb = () => {
 
 // The default Gen 1 App Engine service account is unavailable. Use the enabled
 // Compute Engine default service account for these functions until it is restored.
+const functionServiceAccount = '927860875256-compute@developer.gserviceaccount.com'
 const runtimeFunctions = functions.runWith({
-  serviceAccount: '927860875256-compute@developer.gserviceaccount.com'
+  serviceAccount: functionServiceAccount
 })
 const migrationFunctions = runtimeFunctions.runWith({
   timeoutSeconds: 540,
@@ -253,6 +255,23 @@ const getR2Client = () => {
   }
   return r2Client
 }
+
+// Only these two functions receive the Zoom integration secret.
+const getHamzaZoomConfig = () => {
+  const config = JSON.parse(process.env.HAMZA_ZOOM_CONFIG || '{}')
+  return { ...config, autoApprove: config.autoApprove !== false }
+}
+
+exports.hamzaZoomWebhook = functions.runWith({
+  serviceAccount: functionServiceAccount, secrets: ['HAMZA_ZOOM_CONFIG']
+}).https.onRequest(hamzaZoom.createWebhook({ getDb, getConfig: getHamzaZoomConfig }))
+
+exports.processHamzaZoomRecording = functions.runWith({
+  serviceAccount: functionServiceAccount, secrets: ['HAMZA_ZOOM_CONFIG'], timeoutSeconds: 540, memory: '1GB', failurePolicy: true
+}).firestore.document(`${hamzaZoom.JOBS}/{jobId}`).onCreate(hamzaZoom.createProcessor({
+  getDb, getAuth: () => admin.auth(), getConfig: getHamzaZoomConfig,
+  getR2Client, getR2Configuration, resolveR2AcademicRoute, uploadOwner
+}))
 
 const applyCors = (req, res) => {
   const origin = req.get('origin')
