@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react'
+import {
+  ArrowLeft, Atom, BookOpen, Calculator, CalendarDays, Check, ChevronRight, Clock3,
+  FlaskConical, GraduationCap, Leaf, LibraryBig, Pencil, Plus, Search, UserRound, Users
+} from 'lucide-react'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
 import { manageSchool } from '../api/functionsClient'
 import { courseKey, getClassTime } from '../utils/classGroups'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
 
-const field = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900'
-const primary = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
-const secondary = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50'
-const label = person => person.name || person.displayName || person.studentName || person.email
+const control = 'block min-w-0 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
+const field = 'mt-1.5 ' + control
+const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50'
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
+const label = person => person.name || person.displayName || person.studentName || person.email || 'Unnamed'
 const teacherRoute = (t, id) => ({ tier: t.classTiers?.[id], examBoard: t.classBoards?.[id] })
 const assigned = (t, course) => t.subjects?.includes(course.subjectId) &&
   courseKey(teacherRoute(t, course.subjectId)) === courseKey(course)
@@ -50,8 +55,8 @@ function Input({ title, value, change, ...props }) {
 }
 
 function AccountFields({ draft, patch }) {
-  return <div className="grid gap-3 sm:grid-cols-2">
-    <Input title="Full name" required value={draft.name} change={name => patch({ name })} />
+  return <div className={`grid gap-4 sm:grid-cols-2 ${draft.action === 'createTutor' ? 'lg:grid-cols-3' : ''}`}>
+    <Input title="Full name" required autoComplete="off" value={draft.name} change={name => patch({ name })} />
     <Input title="Login email" type="email" required autoComplete="off" maxLength={254} value={draft.email} change={email => patch({ email })} />
     {!draft.uid && <Input title="Initial password" type="password" autoComplete="new-password" required minLength={8}
       value={draft.password} change={password => patch({ password })} />}
@@ -108,7 +113,7 @@ function ClassFields({ draft, patch, subjects, teachers }) {
             examBoard: subjectId.startsWith('maths') ? 'Edexcel' : 'AQA', tutorIds: [] })
         }}>
           <option value="" disabled>Choose subject</option>
-          {subjects.map(s => <option key={s.id} value={s.id}>{getCanonicalSubjectName(s)} ({s.id})</option>)}
+          {subjects.map(s => <option key={s.id} value={s.id}>{getCanonicalSubjectName(s)}</option>)}
         </select>
       </label>
       <label>Exam board
@@ -141,10 +146,145 @@ function ClassFields({ draft, patch, subjects, teachers }) {
   </>
 }
 
+const subjectStyles = {
+  maths: [Calculator, 'bg-sky-100 text-sky-800'],
+  english: [BookOpen, 'bg-rose-100 text-rose-800'],
+  physics: [Atom, 'bg-violet-100 text-violet-800'],
+  biology: [Leaf, 'bg-emerald-100 text-emerald-800'],
+  chemistry: [FlaskConical, 'bg-amber-100 text-amber-900']
+}
+
+function SubjectMark({ id, compact }) {
+  const [Icon, colour] = subjectStyles[id.split('_')[0]] || [LibraryBig, 'bg-blue-100 text-blue-800']
+  return <span aria-hidden="true" className={`inline-flex shrink-0 items-center justify-center ${colour} ${compact ? 'h-6 w-6 rounded-md' : 'h-10 w-10 rounded-xl'}`}>
+    <Icon size={compact ? 14 : 21} />
+  </span>
+}
+
+const sections = {
+  Students: { icon: GraduationCap, singular: 'student', hint: 'Search by name, email or subject' },
+  Classes: { icon: CalendarDays, singular: 'class', hint: 'Search by subject, tutor or tier' },
+  Tutors: { icon: Users, singular: 'tutor', hint: 'Search by name, email or subject' }
+}
+
+function TutorSubjects({ draft, patch, subjects, classes }) {
+  const update = (id, change) => patch({
+    classes: draft.classes.map(c => c.subjectId === id ? { ...c, ...change } : c)
+  })
+  return <fieldset className="min-w-0 border-t border-slate-200 pt-5">
+    <legend className="sr-only">Teaching subjects</legend>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-lg font-bold text-slate-900">Teaching subjects</h3>
+      <span aria-live="polite" className="rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-800">
+        {draft.classes.length} selected
+      </span>
+    </div>
+    <p className="mb-4 mt-1 text-sm text-slate-600">Select at least one subject. Choose the exam board and tier for each class.</p>
+    {!subjects.length && <p role="alert">No subjects are available. Add subjects before creating a tutor.</p>}
+    <div className="grid items-start gap-3 md:grid-cols-2">
+      {subjects.map(subject => {
+        const id = subject.id
+        const name = getCanonicalSubjectName(subject)
+        const english = id.startsWith('english_')
+        const selected = draft.classes.find(c => c.subjectId === id)
+        const options = classes.filter(c => c.subjectId === id)
+        const current = selected && options.find(c => courseKey(c) === courseKey(selected))
+        const toggle = () => {
+          if (selected) return patch({ classes: draft.classes.filter(c => c.subjectId !== id) })
+          const single = options.length === 1 ? options[0] : null
+          patch({ classes: [...draft.classes, {
+            subjectId: id, examBoard: single?.examBoard || (id.startsWith('maths') ? 'Edexcel' : 'AQA'),
+            tier: english ? null : (single?.tier || '')
+          }] })
+        }
+        return <div key={id} className={`rounded-2xl border transition ${selected ? 'border-blue-500 bg-blue-50/60 ring-1 ring-blue-500' : 'border-slate-200 hover:border-blue-300'}`}>
+          <label className="flex cursor-pointer items-center gap-3 p-3.5">
+            <SubjectMark id={id} />
+            <span className="flex-1 font-semibold text-slate-900">{name}</span>
+            <input type="checkbox" className="h-5 w-5 accent-blue-600" checked={Boolean(selected)} onChange={toggle} />
+          </label>
+          {selected && <div className="px-3.5 pb-4">
+            <div className="grid grid-cols-2 gap-2 text-sm font-medium text-slate-700">
+              <label>Exam board
+                <select aria-label={name + ' exam board'} className={field} value={selected.examBoard}
+                  onChange={e => update(id, { examBoard: e.target.value })}>
+                  <option>AQA</option><option>Edexcel</option>
+                </select>
+              </label>
+              {english ? <div>Tier<p className="mt-1.5 py-2.5">All levels</p></div> : <label>Tier
+                <select aria-label={name + ' tier'} required className={field} value={selected.tier}
+                  onChange={e => update(id, { tier: e.target.value })}>
+                  <option value="" disabled>Choose tier</option><option>Foundation</option><option>Higher</option>
+                </select>
+              </label>}
+            </div>
+            {(english || selected.tier) && <p className="mt-3 flex items-center gap-2 text-xs font-medium text-blue-800">
+              <CalendarDays size={15} />{current ? current.timetable || 'Existing class · time to be set' : 'New class · set the time later in Classes'}
+            </p>}
+          </div>}
+        </div>
+      })}
+    </div>
+  </fieldset>
+}
+
+function ClassCard({ course, teachers, count, edit }) {
+  const hasTutor = teachers?.some(t => assigned(t, course))
+  return <li className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div className="flex items-center gap-3">
+      <SubjectMark id={course.subjectId} />
+      <div>
+        <h3 className="font-bold text-slate-900">{course.name}</h3>
+        <p className="text-sm text-slate-600">{course.examBoard} · {course.tier || 'All levels'}</p>
+      </div>
+    </div>
+    <div className="my-4 flex-1 space-y-2 text-sm text-slate-700">
+      <p className={`flex items-center gap-2 ${teachers && !hasTutor ? 'font-medium text-amber-800' : ''}`}>
+        <UserRound size={16} className="shrink-0" />{tutorNames(teachers, course)}
+      </p>
+      <p className="flex items-center gap-2"><Clock3 size={16} className="shrink-0" />{course.timetable || 'Time to be set'}</p>
+    </div>
+    <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-sm font-semibold">
+      <span className="text-slate-700">{count} {count === 1 ? 'student' : 'students'}</span>
+      {teachers && <button className="inline-flex items-center gap-2 py-1 text-blue-700 hover:underline"
+        aria-label={'Edit ' + courseTitle(course)} onClick={() => edit(course)}><Pencil size={14} />Edit class</button>}
+    </div>
+  </li>
+}
+
+function PersonRow({ person, isTutor, subjectName, readOnly, edit }) {
+  const initials = label(person).trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()
+  return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 hover:bg-slate-50 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_5rem]">
+    <div className="flex min-w-0 items-center gap-3">
+      <span aria-hidden="true" className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold ${isTutor ? 'bg-teal-100 text-teal-800' : 'bg-blue-100 text-blue-800'}`}>{initials}</span>
+      <div className="min-w-0 break-words">
+        <h3 className="font-semibold text-slate-900">{label(person)}</h3>
+        <p className="text-sm text-slate-500">{person.email}</p>
+      </div>
+    </div>
+    <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-1.5 md:col-span-1 md:col-start-2 md:row-start-1">
+      {!isTutor && person.schoolYear && <span className="mr-1 text-xs font-bold text-slate-600">{person.schoolYear}</span>}
+      {!person.subjects?.length && <span className="text-sm text-amber-800">No subjects assigned</span>}
+      {person.subjects?.map(id => {
+        const route = isTutor ? teacherRoute(person, id) : person.subjectSettings?.[id]
+        const tier = route?.tier === 'all-levels' ? '' : route?.tier
+        return <span key={id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white py-0.5 pl-0.5 pr-2 text-xs font-medium text-slate-700">
+          <SubjectMark id={id} compact />{[subjectName(id), isTutor && route?.examBoard, tier].filter(Boolean).join(' · ')}
+        </span>
+      })}
+    </div>
+    {!isTutor && <button className={secondary + ' col-start-2 row-start-1 justify-self-end md:col-start-3'}
+      onClick={() => edit(person)} aria-label={(readOnly ? 'View ' : 'Edit ') + label(person)}>
+      {readOnly ? 'View' : 'Edit'}<ChevronRight size={14} />
+    </button>}
+  </li>
+}
+
 export default function SchoolAdmin() {
   const [data, setData] = useState({})
   const [tab, setTab] = useState('Students')
   const [query, setQuery] = useState('')
+  const [subjectFilter, setSubjectFilter] = useState('')
   const [draft, setDraft] = useState(null)
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
@@ -169,18 +309,26 @@ export default function SchoolAdmin() {
   }, [])
 
   const start = next => { setDraft(next); setError(''); setNotice('') }
-  const patch = changes => setDraft(old => ({ ...old, ...changes }))
+  const patch = changes => {
+    setError('')
+    setDraft(old => ({ ...old, ...changes }))
+  }
   const { students, teachers, subjects } = data
   if (loadError) return <p role="alert">{loadError}</p>
   if (!students || teachers === undefined || !subjects) return <p role="status">Loading accounts…</p>
   const readOnly = teachers === null
   const available = subjects.filter(s => !isCrashCourseSubject(s))
+    .sort((a, b) => getCanonicalSubjectName(a).localeCompare(getCanonicalSubjectName(b)))
   const classes = listClasses(available, teachers || [], students)
+  const names = new Map(available.map(subject => [subject.id, getCanonicalSubjectName(subject)]))
+  const subjectName = id => names.get(id) || id
   const matches = text => text.toLowerCase().includes(query.trim().toLowerCase())
   const rows = (tab === 'Classes' ? classes : tab === 'Tutors' ? teachers : students)
-    .filter(row => matches(tab === 'Classes' ? courseTitle(row) + ' ' + tutorNames(teachers, row) : label(row) + ' ' + row.email))
+    .filter(row => !subjectFilter || (tab === 'Classes' ? row.subjectId === subjectFilter : row.subjects?.includes(subjectFilter)))
+    .filter(row => matches(tab === 'Classes' ? courseTitle(row) + ' ' + tutorNames(teachers, row)
+      : [label(row), row.email, row.schoolYear, ...(row.subjects || []).map(subjectName)].join(' ')))
     .sort((a, b) => String(label(a)).localeCompare(String(label(b))))
-  const newTutor = (name = '') => start({ action: 'createTutor', name })
+  const newTutor = (name = '') => start({ action: 'createTutor', name, classes: [] })
   const editStudent = student => start({
     action: 'saveStudent', uid: student?.id, name: student ? label(student) : '',
     email: student?.email, schoolYear: student?.schoolYear,
@@ -198,12 +346,19 @@ export default function SchoolAdmin() {
     setSaving(true)
     setError('')
     try {
+      if (draft.action === 'createTutor' && !draft.classes.length) {
+        throw new Error('Choose at least one teaching subject.')
+      }
       if (draft.action === 'saveClass' && !draft.editing && classes.some(c => courseId(c) === courseId(draft))) {
         throw new Error('This class already exists. Open it from the class list to edit it.')
       }
       await manageSchool(remove && student ? { action: 'deleteStudent', uid: draft.uid } : { ...draft, remove })
       setDraft(null)
-      setNotice(remove ? 'Removed successfully.' : draft.action === 'createTutor' ? 'Tutor created. Assign their classes under Classes.' : 'Changes saved.')
+      setQuery('')
+      setSubjectFilter('')
+      setNotice(remove ? 'Removed successfully.' : draft.action === 'createTutor'
+        ? draft.name + ' can now teach ' + draft.classes.map(c => subjectName(c.subjectId)).join(', ') + '.'
+        : 'Changes saved.')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -211,54 +366,108 @@ export default function SchoolAdmin() {
     }
   }
 
-  return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-    {readOnly && <div role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-      <strong>Read-only access.</strong> This Firebase project restricts the tutor list. You can view students and classes, but editing and tutor assignments are unavailable.
-      {import.meta.env.DEV && <> For local testing with sample accounts, run <code>npm run dev:school</code>.</>}
-    </div>}
-    <nav className="mb-5 flex flex-wrap gap-2" aria-label="School administration">
-      {(readOnly ? ['Students', 'Classes'] : ['Students', 'Classes', 'Tutors']).map(name => <button key={name} disabled={saving} aria-pressed={name === tab}
-        className={tab === name ? primary : secondary} onClick={() => { start(null); setTab(name); setQuery('') }}>{name}</button>)}
-    </nav>
-    {notice && <p className="mb-3 text-sm text-green-800" role="status">{notice}</p>}
-    {draft ? <form className="space-y-4" onSubmit={e => { e.preventDefault(); save() }}>
-      <h2 className="text-xl font-bold">{readOnly ? 'View' : draft.uid || draft.editing ? 'Edit' : 'New'} {tab === 'Students' ? 'student' : tab === 'Classes' ? 'class' : 'tutor account'}</h2>
-      <fieldset disabled={saving || readOnly} className="space-y-4">
-        {tab === 'Classes' ? <ClassFields {...{ draft, patch, subjects: available, teachers }} /> : <AccountFields {...{ draft, patch }} />}
-        {tab === 'Students' && <Enrolments {...{ draft, patch, classes, teachers }} />}
-      </fieldset>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {readOnly ? <button type="button" className={secondary} onClick={() => start(null)}>Back to students</button> : <div className="flex flex-wrap gap-2">
-        <button className={primary} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-        <button type="button" className={secondary} disabled={saving} onClick={() => start(null)}>Cancel</button>
-        {(draft.uid || draft.editing) && <button type="button" disabled={saving} onClick={() => save(true)}
-          className="ml-auto text-sm font-semibold text-red-700">{draft.uid ? 'Delete student account' : 'Remove class'}</button>}
-      </div>}
-    </form> : <>
-      <div className="mb-4 flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1"><Input title={'Search ' + tab.toLowerCase()} value={query} change={setQuery} type="search" /></div>
-        {!readOnly && tab === 'Students' && <button className={primary} onClick={() => editStudent()}>+ Student</button>}
-        {!readOnly && tab === 'Classes' && <button className={primary} onClick={() => editClass()}>+ Class</button>}
-        {tab === 'Tutors' && <button className={primary} onClick={() => newTutor()}>+ Tutor</button>}
+  const adding = { Students: () => editStudent(), Classes: () => editClass(), Tutors: () => newTutor() }
+  const title = sections[tab].singular
+  const counts = { Students: students.length, Classes: classes.length, Tutors: teachers?.length }
+  const totals = new Map()
+  for (const student of students) {
+    for (const id of student.subjects || []) {
+      const key = id + ':' + courseKey(student.subjectSettings?.[id])
+      totals.set(key, (totals.get(key) || 0) + 1)
+    }
+  }
+  const editing = draft?.uid || draft?.editing
+  const formTitle = (readOnly ? 'View ' : editing ? 'Edit ' : 'New ') + title + (tab === 'Tutors' ? ' account' : '')
+
+  return <section aria-label="Students and classes" className="overflow-hidden rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-sm">
+    <header className="relative isolate overflow-hidden bg-gradient-to-r from-slate-950 via-blue-950 to-blue-800 px-5 py-6 text-white sm:px-8 sm:py-8">
+      <div aria-hidden="true" className="absolute inset-y-0 right-0 -z-10 hidden w-64 sm:block">
+        <div className="absolute -right-6 -top-16 h-60 w-60 rounded-full border border-blue-300/20 bg-blue-400/10" />
+        <div className="absolute right-9 top-5 rotate-12 rounded-2xl border border-blue-200/40 bg-blue-400/30 p-5 shadow-lg"><BookOpen size={58} strokeWidth={1.5} /></div>
+        <div className="absolute right-32 top-12 -rotate-12 rounded-2xl bg-amber-300 p-3 text-blue-950 shadow-lg"><GraduationCap size={36} /></div>
       </div>
-      {tab === 'Tutors' && <div className="mb-3 flex flex-wrap gap-2">
-        {['Hamza', 'Isam'].filter(name => !teachers.some(t => label(t)?.split(' ')[0].toLowerCase() === name.toLowerCase())).map(name =>
-          <button key={name} className={secondary} onClick={() => newTutor(name)}>Set up {name}’s account</button>)}
+      <p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-blue-200">
+        <LibraryBig size={16} />School directory
+      </p>
+      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Students &amp; Classes</h2>
+    </header>
+    <nav className="grid grid-cols-3 border-b border-slate-200" aria-label="School administration">
+      {Object.entries(sections).map(([name, { icon: Icon }]) => {
+        const active = tab === name
+        return <button key={name} disabled={saving || counts[name] == null} aria-pressed={active}
+          className={`flex flex-wrap items-center justify-center gap-1.5 border-b-[3px] px-1 py-4 text-sm font-semibold transition sm:gap-3 sm:text-base ${active ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-transparent text-slate-600 hover:bg-slate-50 disabled:opacity-50'}`}
+          onClick={() => { start(null); setTab(name); setQuery(''); setSubjectFilter('') }}>
+          <Icon size={20} className="hidden sm:block" />{name}
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{counts[name] ?? '–'}</span>
+        </button>
+      })}
+    </nav>
+    <div className="space-y-5 p-4 sm:p-6">
+      {readOnly && <div role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+        <strong>Read-only access.</strong> This Firebase project restricts the tutor list. You can view students and classes, but editing and tutor assignments are unavailable.
+        {import.meta.env.DEV && <> For local testing with sample accounts, run <code>npm run dev:school</code>.</>}
       </div>}
-      {!rows.length && <p className="text-sm text-slate-500">No matching {tab.toLowerCase()}.</p>}
-      <ul className="divide-y divide-slate-100">
-        {rows.map(row => <li key={row.id || courseId(row)} className="flex items-center justify-between gap-3 py-3">
-          <div className="min-w-0 break-words">
-            <h3 className="font-semibold text-slate-900">{tab === 'Classes' ? courseTitle(row) : label(row)}</h3>
-            <p className="text-sm text-slate-600">{tab === 'Classes'
-              ? tutorNames(teachers, row) + ' · ' + (row.timetable || 'Time to be set') + ' · ' +
-                students.filter(s => s.subjects?.includes(row.subjectId) && courseKey(s.subjectSettings?.[row.subjectId]) === courseKey(row)).length + ' students'
-              : row.email + ' · ' + (row.subjects?.length || 0) + ' subjects'}</p>
+      {notice && <p className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm font-medium text-emerald-900" role="status">
+        <Check size={18} />{notice}
+      </p>}
+      {draft ? <form className="mx-auto max-w-4xl space-y-6" onSubmit={e => { e.preventDefault(); save() }}>
+        <div>
+          <button type="button" disabled={saving} onClick={() => start(null)}
+            className="mb-2 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline">
+            <ArrowLeft size={16} />Back to {tab.toLowerCase()}
+          </button>
+          <h3 className="text-2xl font-bold tracking-tight">{formTitle}</h3>
+        </div>
+        <fieldset disabled={saving || readOnly} className="min-w-0 space-y-5">
+          {tab === 'Classes' ? <ClassFields {...{ draft, patch, subjects: available, teachers }} /> : <AccountFields {...{ draft, patch }} />}
+          {tab === 'Students' && <Enrolments {...{ draft, patch, classes, teachers }} />}
+          {tab === 'Tutors' && <TutorSubjects {...{ draft, patch, subjects: available, classes }} />}
+        </fieldset>
+        {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {!readOnly && <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-5">
+          <button className={primary} disabled={saving}>
+            <Check size={17} />{saving ? 'Saving…' : editing ? 'Save changes' : 'Create ' + title}
+          </button>
+          <button type="button" className={secondary} disabled={saving} onClick={() => start(null)}>Cancel</button>
+          {editing && <button type="button" disabled={saving} onClick={() => save(true)}
+            className="ml-auto py-2 text-sm font-semibold text-red-700">{draft.uid ? 'Delete student account' : 'Remove class'}</button>}
+        </div>}
+      </form> : <>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="relative min-w-0 basis-full sm:flex-1">
+            <Search size={18} className="pointer-events-none absolute left-3 top-3 text-slate-400" />
+            <input aria-label={'Search ' + tab.toLowerCase()} placeholder={sections[tab].hint} type="search"
+              className={control + ' pl-10'} value={query} onChange={e => setQuery(e.target.value)} />
+          </label>
+          <select aria-label="Filter by subject" className={control + ' flex-1 sm:max-w-52'}
+            value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}>
+            <option value="">All subjects</option>
+            {available.map(s => <option key={s.id} value={s.id}>{subjectName(s.id)}</option>)}
+          </select>
+          {!readOnly && <button className={primary} onClick={adding[tab]}><Plus size={17} />Add {title}</button>}
+        </div>
+        {tab === 'Tutors' && <div className="flex flex-wrap gap-2 empty:hidden">
+          {['Hamza', 'Isam'].filter(name => !teachers.some(t => label(t).split(' ')[0].toLowerCase() === name.toLowerCase())).map(name =>
+            <button key={name} className={secondary} onClick={() => newTutor(name)}>Set up {name}’s account</button>)}
+        </div>}
+        {tab === 'Tutors' && <p className="text-sm text-slate-600">To change an existing tutor’s subjects, edit their assignments in Classes.</p>}
+        {!rows.length ? <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-10 text-center">
+          <Search className="mx-auto mb-2 text-slate-400" size={26} />
+          <p className="font-semibold">{query || subjectFilter ? 'No matching ' + tab.toLowerCase() : 'No ' + tab.toLowerCase() + ' yet'}</p>
+          {(query || subjectFilter) && <button className="mt-2 text-sm font-semibold text-blue-700"
+            onClick={() => { setQuery(''); setSubjectFilter('') }}>Clear filters</button>}
+        </div> : tab === 'Classes' ? <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {rows.map(c => <ClassCard key={courseId(c)} course={c} teachers={teachers} count={totals.get(courseId(c)) || 0} edit={editClass} />)}
+        </ul> : <div className="overflow-hidden rounded-2xl border border-slate-200">
+          <div className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_5rem] gap-3 bg-slate-50 px-6 py-3 text-xs font-bold uppercase tracking-wider text-slate-500 md:grid">
+            <span>{title}</span><span>{tab === 'Tutors' ? 'Teaching assignments' : 'Year & subjects'}</span>
           </div>
-          {tab === 'Students' && <button className={secondary} onClick={() => editStudent(row)}>{readOnly ? 'View' : 'Edit'}</button>}
-          {!readOnly && tab === 'Classes' && <button className={secondary} onClick={() => editClass(row)}>Edit</button>}
-        </li>)}
-      </ul>
-    </>}
+          <ul className="divide-y divide-slate-100">
+            {rows.map(row => <PersonRow key={row.id} person={row} isTutor={tab === 'Tutors'} subjectName={subjectName}
+              readOnly={readOnly} edit={editStudent} />)}
+          </ul>
+        </div>}
+      </>}
+    </div>
   </section>
 }

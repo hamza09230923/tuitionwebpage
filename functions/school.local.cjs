@@ -107,18 +107,15 @@ async function run() {
   await db.doc('admins/' + root.uid).set({ role: 'admin' })
   const administrator = await client(root.email)
   const manage = async body => (await success(administrator, 'manageSchool', body)).uid
-  const createTutor = async name => {
+  const createTutor = async (name, course, subjectName) => {
+    await db.doc('subjects/' + course.subjectId).set({ name: subjectName })
     const email = name.toLowerCase() + '@example.test'
-    await manage({ action: 'createTutor', email, name, password })
+    await manage({ action: 'createTutor', email, name, password, classes: [course] })
     return client(email)
   }
-  const tutor = await createTutor('TutorOne')
-  const other = await createTutor('TutorTwo')
+  const tutor = await createTutor('TutorOne', maths, 'Maths')
+  const other = await createTutor('TutorTwo', english, 'English Literature')
   const anon = await client()
-  for (const [course, name, teacher] of [[maths, 'Maths', tutor], [english, 'English Literature', other]]) {
-    await db.doc('subjects/' + course.subjectId).set({ name })
-    await manage({ action: 'saveClass', ...course, timetable: 'Monday 17:00', tutorIds: [teacher.uid] })
-  }
   const input = { action: 'saveStudent', name: 'Local Student', email: 'student@example.test', password,
     schoolYear: 'Year 11', classes: [maths, english] }
   let uid, student, panel, profileId

@@ -51,6 +51,28 @@ test('failed profile creation rolls back the new login', async () => {
   let removed
   const auth = { createUser: async () => ({ uid: 'new' }), deleteUser: async uid => { removed = uid } }
   const db = { collection: () => ({ doc: uid => uid }), runTransaction: async () => { throw Error('write failed') } }
-  await assert.rejects(manageSchool(db, auth, { action: 'createTutor', name: 'Tutor', email: 'test@example.org', password: 'test-only' }), /write failed/)
+  await assert.rejects(manageSchool(db, auth, { action: 'createTutor', name: 'Tutor', email: 'test@example.org', password: 'test-only', classes: [maths] }), /write failed/)
   assert.equal(removed, 'new')
+})
+
+test('tutor creation requires distinct subjects and saves the chosen boards and tiers', async () => {
+  const input = { action: 'createTutor', name: 'Tutor', email: 'test@example.org', password: 'test-only' }
+  for (const [classes, message] of [[[], /at least one/], [[maths, maths], /one class/], [[{ ...maths, tier: null }], /tier/]]) {
+    await assert.rejects(manageSchool({}, {}, { ...input, classes }), message)
+  }
+  let saved
+  const db = {
+    collection: name => ({ doc: id => name + '/' + id }),
+    runTransaction: fn => fn({
+      getAll: async (...refs) => refs.map(() => ({ exists: true })),
+      create: (ref, data) => { assert.equal(ref, 'teachers/new'); saved = data }
+    })
+  }
+  const auth = { createUser: async () => ({ uid: 'new' }) }
+  await manageSchool(db, auth, { ...input, classes: [maths, english] })
+  assert.deepEqual(saved.subjects, [maths.subjectId, id])
+  assert.deepEqual(saved.classIds, ['maths_001_higher', 'english_lit_001_all'])
+  assert.equal(rosterEntry('s', student, id, saved).grade, '6')
+  assert.equal(rosterEntry('s', student, maths.subjectId, saved).grade, '7')
+  assert.equal(rosterEntry('s', student, 'physics_001', saved), null)
 })

@@ -1918,7 +1918,7 @@ function Admin() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className={`${activeTab === 'school' ? 'max-w-6xl' : 'max-w-4xl'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
         {isTeacher && renderTutorHandbookPanel(() => setShowTutorHandbook(true), showTutorHandbook)}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
           <div className="flex items-center justify-between">
@@ -1933,7 +1933,7 @@ function Admin() {
               Sign out
             </button>
           </div>
-          {isAdmin && (
+          {isAdmin && activeTab !== 'school' && (
             <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
               <p className="font-medium">R2 migration</p>
               <p className="mt-1">Check old files first. Only non-combined material uploaded in the last 30 days, with a complete subject, exam-board and tier route, can be copied privately without changing student access.</p>

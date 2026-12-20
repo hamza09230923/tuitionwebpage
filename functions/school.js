@@ -79,7 +79,23 @@ function teacherAssignment(teacher, subjectId, route, selected) {
     delete classTiers[subjectId]
   }
   return { subjects: [...subjects], classBoards, classTiers,
+    classIds: [...subjects].map(id => id + '_' + (classTiers[id] === 'all-levels' ? 'all' : classTiers[id]?.toLowerCase() || 'unassigned')),
     classes: [...subjects].map(id => ({ subjectId: id, tier: classTiers[id] || null, examBoard: classBoards[id] || null })) }
+}
+
+function newTutorFields(classes) {
+  if (!Array.isArray(classes) || !classes.length) throw new Error('Choose at least one subject for this tutor')
+  let profile = { subjects: [] }
+  for (const item of classes) {
+    const id = validId(item?.subjectId)
+    if (profile.subjects.includes(id)) throw new Error('Choose one class per subject')
+    if (id.includes('crash') || id === '__proto__') throw new Error('Invalid tutor subject')
+    profile = teacherAssignment(profile, id, course(id, item), true)
+  }
+  return {
+    ...profile, classTutor: true, role: 'teacher',
+    permissions: ['view_recordings', 'upload_recordings', 'view_homework', 'upload_homework', 'view_resources', 'upload_resources']
+  }
 }
 
 async function saveClass(db, input) {
@@ -143,10 +159,7 @@ async function saveAccount(db, auth, input, tutor = false) {
   if (!displayName || !email) throw new Error('Name and email are required')
   const editing = !tutor && Boolean(input.uid)
   const existing = editing ? await ensureStudent(db, validId(input.uid)) : null
-  const profile = tutor ? {
-    subjects: [], classBoards: {}, classTiers: {}, classTutor: true,
-    permissions: ['view_recordings', 'upload_recordings', 'view_homework', 'upload_homework', 'view_resources', 'upload_resources']
-  } : studentFields(input, existing?.data())
+  const profile = tutor ? newTutorFields(input.classes) : studentFields(input, existing?.data())
   const previous = editing ? await auth.getUser(input.uid) : null
   if (!editing && (typeof input.password !== 'string' || input.password.length < 8)) throw new Error('Use at least eight characters for the password')
   const user = editing
@@ -156,9 +169,9 @@ async function saveAccount(db, auth, input, tutor = false) {
     const ref = db.collection(tutor ? 'teachers' : 'students').doc(user.uid)
     await db.runTransaction(async tx => {
       const data = { ...profile, name: displayName, displayName, email, updatedAt: FieldValue.serverTimestamp() }
+      const subjects = await tx.getAll(...profile.subjects.map(id => db.collection('subjects').doc(id)))
+      if (subjects.some(s => !s.exists)) throw new Error('Unknown subject')
       if (!tutor) {
-        const subjects = await tx.getAll(...profile.subjects.map(id => db.collection('subjects').doc(id)))
-        if (subjects.some(s => !s.exists)) throw new Error('Unknown subject')
         const teachers = await tx.get(db.collection('teachers'))
         if (editing) {
           const current = await tx.get(ref)
