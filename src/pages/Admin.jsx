@@ -3,11 +3,11 @@ import SchoolAdmin from '../components/SchoolAdmin'
 import TutorPanel from '../components/TutorPanel'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
+import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, GraduationCap, LogOut, ClipboardCheck, Library, Layers, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { onAuthStateChanged } from 'firebase/auth'
 import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, deleteDoc, writeBatch } from 'firebase/firestore'
-import { getClassMaterials, createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster, migrateLegacyMaterialsToR2 } from '../api/functionsClient'
+import { getClassMaterials, createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster } from '../api/functionsClient'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { openR2Material } from '../utils/r2MaterialAccess'
@@ -410,6 +410,63 @@ const getHomeworkForStudentInGroup = (group, studentId) => {
   return group.items.find((item) => item.sourceCollection !== 'studentHomeworks') || group.items[0] || null
 }
 
+const adminSections = [
+  { title: 'Upload', items: [
+    ['recording', 'Add recording', Video],
+    ['homework', 'Add homework', FileText],
+    ['resource', 'Add resource', BookOpen],
+  ] },
+  { title: 'Manage', items: [
+    ['manage', 'Recordings', Library],
+    ['manage-homework', 'Homework', Folder],
+    ['view-submissions', 'Submissions', ClipboardCheck],
+  ] },
+  { title: 'School', items: [
+    ['school', 'Students & classes', Users],
+    ['class-groups', 'Class groups', Layers],
+  ] },
+]
+
+function AdminNavigation({ activeTab, onSelect }) {
+  return (
+    <nav aria-label="Admin sections" className="mb-4 xl:sticky xl:top-6 xl:self-start">
+      <select
+        aria-label="Admin section"
+        className="w-full rounded-xl border border-slate-200 bg-white p-3 font-medium text-slate-900 shadow-sm xl:hidden"
+        value={activeTab}
+        onChange={event => onSelect(event.target.value)}
+      >
+        {adminSections.map(({ title, items }) => (
+          <optgroup key={title} label={title}>
+            {items.map(([id, label]) => <option key={id} value={id}>{title} / {label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      <div className="hidden space-y-6 rounded-2xl border border-slate-200 bg-white px-3 py-5 shadow-sm xl:block">
+        {adminSections.map(({ title, items }) => (
+          <div key={title} className="space-y-1">
+            <h2 className="px-3 pb-1 text-xs font-semibold uppercase tracking-widest text-slate-500">{title}</h2>
+            {items.map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={activeTab === id ? 'page' : undefined}
+                onClick={() => onSelect(id)}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon aria-hidden="true" className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    </nav>
+  )
+}
+
 function Admin() {
   const navigate = useNavigate()
   const [authenticated, setAuthenticated] = useState(false)
@@ -487,8 +544,6 @@ function Admin() {
   
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
-  const [migrationLoading, setMigrationLoading] = useState(false)
-  const [migrationSummary, setMigrationSummary] = useState(null)
   const [openingMaterialKey, setOpeningMaterialKey] = useState('')
   const [rosterRefresh, setRosterRefresh] = useState(0)
   const isAdmin = userRole === 'admin'
@@ -656,25 +711,6 @@ function Admin() {
       setMessage(err?.message || 'Unable to open this material')
     } finally {
       setOpeningMaterialKey('')
-    }
-  }
-
-  const runLegacyMigration = async (mode) => {
-    if (!isAdmin || migrationLoading) return
-    if (mode === 'migrate' && !window.confirm('Copy every eligible legacy file into private R2 storage now? Records missing a subject route will be skipped.')) return
-
-    setMigrationLoading(true)
-    setMessage('')
-    try {
-      const result = await migrateLegacyMaterialsToR2({ mode })
-      setMigrationSummary(result)
-      setMessage(mode === 'migrate'
-        ? `Migration complete: ${result.migrated} file(s) moved; ${result.excludedCombined || 0} combined and ${result.excludedOlderThan30Days || 0} older file(s) were not moved.`
-        : `Migration check complete: ${result.ready} file(s) are ready to move; ${result.excludedCombined || 0} combined and ${result.excludedOlderThan30Days || 0} older file(s) will not be moved.`)
-    } catch (err) {
-      setMessage(err?.message || 'Unable to run the legacy migration')
-    } finally {
-      setMigrationLoading(false)
     }
   }
 
@@ -1911,7 +1947,7 @@ function Admin() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className={`${isTeacher || activeTab === 'school' ? 'max-w-6xl' : 'max-w-4xl'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
+      <div className={`${isTeacher ? 'max-w-6xl' : 'max-w-[1440px]'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
         {isTeacher && <TutorPanel
           name={teacherProfile?.name || teacherProfile?.displayName}
           classes={teacherClasses}
@@ -1929,43 +1965,21 @@ function Admin() {
           openHandbook={() => setShowTutorHandbook(true)}
           signOut={signOut}
         />}
-        {isAdmin && <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-gray-900">Admin Panel</h1>
-            <button onClick={signOut} className="text-gray-600 hover:text-gray-900 underline text-sm">
+        {isAdmin && (
+          <header className="mb-6 flex items-center justify-between gap-3 border-b border-slate-200 pb-5">
+            <div className="flex items-center gap-3">
+              <GraduationCap aria-hidden="true" className="h-11 w-11 rounded-xl bg-blue-600 p-2 text-white" />
+              <div>
+                <p className="text-xs font-semibold tracking-wide text-blue-700">MySchola</p>
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Admin panel</h1>
+              </div>
+            </div>
+            <button onClick={signOut} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+              <LogOut aria-hidden="true" className="h-4 w-4" />
               Sign out
             </button>
-          </div>
-          {activeTab !== 'school' && (
-            <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
-              <p className="font-medium">R2 migration</p>
-              <p className="mt-1">Check old files first. Only non-combined material uploaded in the last 30 days, with a complete subject, exam-board and tier route, can be copied privately without changing student access.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => runLegacyMigration('dry-run')}
-                  disabled={migrationLoading}
-                  className="rounded-md border border-blue-300 bg-white px-3 py-2 font-medium text-blue-800 disabled:opacity-50"
-                >
-                  {migrationLoading ? 'Checking…' : 'Check legacy files'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => runLegacyMigration('migrate')}
-                  disabled={migrationLoading || (migrationSummary && migrationSummary.ready === 0)}
-                  className="rounded-md bg-blue-700 px-3 py-2 font-medium text-white disabled:opacity-50"
-                >
-                  Migrate eligible files to R2
-                </button>
-              </div>
-              {migrationSummary && (
-                <p className="mt-3 text-blue-900">
-                  {migrationSummary.scanned} scanned · {migrationSummary.mode === 'migrate' ? `${migrationSummary.migrated} migrated` : `${migrationSummary.ready} ready`} · {migrationSummary.excludedCombined || 0} combined excluded · {migrationSummary.excludedOlderThan30Days || 0} older excluded · {migrationSummary.skipped.length} skipped · {migrationSummary.failed.length} failed
-                </p>
-              )}
-            </div>
-          )}
-        </div>}
+          </header>
+        )}
 
         {isTeacher && showTutorHandbook && (
           <div
@@ -2042,94 +2056,9 @@ function Admin() {
           </div>
         )}
 
-        {/* Admin tabs */}
-        {isAdmin && <div className="flex gap-2 mb-6 flex-wrap">
-          {isAdmin && <button onClick={() => setActiveTab('school')}
-            className={`flex items-center gap-2 rounded-lg px-4 py-2 font-medium ${activeTab === 'school' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
-            <Users className="h-4 w-4" />Students &amp; Classes
-          </button>}
-          <button
-            onClick={() => setActiveTab('recording')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'recording'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Video className="h-4 w-4" />
-            Add Recording
-          </button>
-          {teacherCanUpload('homework') && (
-            <button
-              onClick={() => setActiveTab('homework')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-                activeTab === 'homework'
-                  ? 'bg-green-600 text-white'
-                  : 'bg-white text-gray-700 hover:bg-gray-50'
-              }`}
-            >
-              <FileText className="h-4 w-4" />
-              Add Homework
-            </button>
-          )}
-          <button
-            onClick={() => setActiveTab('resource')}
-            className={`${!teacherCanUpload('resource') ? 'hidden ' : ''} flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'resource'
-                ? 'bg-amber-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <BookOpen className="h-4 w-4" />
-            Add Resource
-          </button>
-          <button
-            onClick={() => setActiveTab('manage')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'manage'
-                ? 'bg-slate-800 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Video className="h-4 w-4" />
-            Manage Recordings
-          </button>
-          {canViewHomework && (
-            <button
-              onClick={() => setActiveTab('manage-homework')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-                activeTab === 'manage-homework'
-                  ? 'bg-emerald-700 text-white'
-                  : 'bg-white text-gray-700 hover:bg-gray-50'
-              }`}
-            >
-              <FileText className="h-4 w-4" />
-              {isAdmin ? 'Manage Homework' : 'View Homework'}
-            </button>
-          )}
-          <button
-            onClick={() => setActiveTab('view-submissions')}
-            className={`${!isAdmin ? 'hidden ' : ''} flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'view-submissions'
-                ? 'bg-purple-700 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            View Submissions
-          </button>
-          <button
-            onClick={() => setActiveTab('class-groups')}
-            className={`${!isAdmin ? 'hidden ' : ''} flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'class-groups'
-                ? 'bg-indigo-700 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            Class groups
-          </button>
-        </div>}
+        <div className={isAdmin ? 'xl:grid xl:grid-cols-[224px_minmax(0,1fr)] xl:gap-6' : undefined}>
+          {isAdmin && <AdminNavigation activeTab={activeTab} onSelect={setActiveTab} />}
+          <div className="min-w-0">
 
         {message && (
           <div className={`mb-6 p-4 rounded-lg ${
@@ -2144,28 +2073,19 @@ function Admin() {
         {/* Subject Selection */}
         {activeTab === 'school' && isAdmin && <SchoolAdmin />}
         {isAdmin && !['class-groups', 'school'].includes(activeTab) && (
-        <div className={`rounded-lg shadow-sm border p-6 mb-6 ${
-          activeTab === 'view-submissions'
-            ? 'bg-purple-50 border-purple-200'
-            : 'bg-white border-gray-200'
-        }`}>
-          <label className={`block text-sm font-medium mb-2 ${
-            activeTab === 'view-submissions' ? 'text-purple-900' : 'text-gray-700'
-          }`}>
-            {activeTab === 'view-submissions' ? 'Homework subject' : 'Select Subject'}
+        <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:px-6">
+          <label htmlFor="admin-subject" className="mb-2 block text-sm font-semibold text-slate-700">
+            {activeTab === 'view-submissions' ? 'Homework subject' : 'Subject'}
           </label>
           <select
+            id="admin-subject"
             value={selectedSubject}
             onChange={(e) => {
               setSelectedSubject(e.target.value)
               setSelectedHomeworkStudentIds([])
               setSelectedResourceStudentIds([])
             }}
-            className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 ${
-              activeTab === 'view-submissions'
-                ? 'border-purple-300 bg-white focus:ring-purple-500 font-semibold'
-                : 'border-gray-300 focus:ring-blue-500'
-            }`}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500"
           >
             {subjects.filter((subject) => !isCrashCourseSubject(subject)).map(subject => (
               <option key={subject.id} value={subject.id}>
@@ -2181,15 +2101,11 @@ function Admin() {
               {groupOptions.map(c => <option value={c.classGroup} key={c.classGroup}>{groupLabel(c.classGroup)}</option>)}
             </select>
           </label>}
-          {activeTab === 'view-submissions' ? (
-            <p className="mt-2 text-sm text-purple-800">
-              Showing who submitted and who has not for <strong>{selectedSubjectData ? getCanonicalSubjectName(selectedSubjectData) : 'this subject'}</strong> only. Switch subjects here to review another class.
+          {activeTab === 'view-submissions' && (
+            <p className="mt-2 text-sm text-slate-600">
+              Submissions are shown for the selected subject only.
             </p>
-          ) : selectedSubject ? (
-            <p className="mt-2 text-xs text-gray-500">
-              Selected subject ID: <code>{selectedSubject}</code>
-            </p>
-          ) : null}
+          )}
         </div>
         )}
 
@@ -3778,6 +3694,8 @@ function Admin() {
             </div>
           )
         })()}
+          </div>
+        </div>
       </div>
     </div>
   )
