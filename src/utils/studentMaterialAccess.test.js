@@ -77,6 +77,24 @@ test('directory and timetables keep boards and named classes separate', async ()
   const groups = buildClassGroupRecords(students, [subject])
   assert.equal(groups.length, 3)
   assert.equal(getClassTime(subject, students[1].subjectSettings[subjectId]), 'Tuesday')
-  assert.equal(getClassTime(subject, students[0].subjectSettings[subjectId]), '')
+  assert.equal(getClassTime(subject, students[0].subjectSettings[subjectId]), 'Saturday 10:00 AM - 11:00 AM (UK)')
   assert.equal(matchesStudentMaterialRoute({ subjectId, ...students[0].subjectSettings[subjectId] }, students[1]), false)
+})
+
+test('group lessons follow the public timetable for every board and tier', async () => {
+  const { getClassTime } = await import('./classGroups.js')
+  const { groupLessons } = await import('./groupLessons.js')
+  const ids = { Mathematics: 'maths', 'English Language': 'english_lang', 'English Literature': 'english_lit' }
+  for (const lesson of groupLessons.filter(item => item.status === 'active')) {
+    const id = (ids[lesson.subject] || lesson.subject.toLowerCase()) + '_001'
+    const tier = id.startsWith('english_') ? 'all-levels' : lesson.level.split(' ')[0].toLowerCase()
+    for (const examBoard of ['AQA', 'Edexcel', 'OCR']) {
+      assert.equal(getClassTime({ id }, { tier, examBoard, classGroup: 'y11-a' }),
+        lesson.day + ' ' + lesson.time + ' (UK)')
+    }
+  }
+  const both = getClassTime({ id: 'maths_001' }, {})
+  assert.match(both, /Foundation Tier: Monday/)
+  assert.match(both, /Higher Tier: Saturday/)
+  assert.equal(getClassTime({ id: 'maths_crash' }, { tier: 'higher' }), '')
 })

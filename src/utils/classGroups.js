@@ -1,3 +1,4 @@
+import { groupLessons } from './groupLessons.js'
 import { courseKey, courseId, groupLabel, yearMatches } from '../../functions/course.mjs'
 export { courseKey }
 import { getCanonicalSubjectName, isCrashCourseSubject } from './subjectMetadata.js'
@@ -209,4 +210,22 @@ export const buildStudentClassLists = (students, subjects) => {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export const getClassTime = (subject, settings) => subject.classTimes?.[courseKey(settings)] || ''
+export function getClassTime(subject, settings) {
+  const override = subject.classTimes?.[courseKey(settings)]?.trim()
+  if (override) return override
+  if (isCrashCourseSubject(subject)) return ''
+
+  const name = getCanonicalSubjectName(subject).trim().toLowerCase()
+  const subjectName = name === 'maths' ? 'mathematics' : name
+  const tier = normalizeTierLabel(subject.id, settings?.tier)
+  const tierKnown = tier === 'Foundation' || tier === 'Higher'
+  // Group lessons share a slot across exam boards and year groups.
+  const lessons = groupLessons.filter(lesson =>
+    lesson.status === 'active' && lesson.subject.toLowerCase() === subjectName &&
+    (!tierKnown || lesson.level.includes(tier))
+  )
+  return lessons.map(lesson => {
+    const label = !tierKnown && lessons.length > 1 ? lesson.level + ': ' : ''
+    return label + lesson.day + ' ' + lesson.time + ' (UK)'
+  }).join(' / ')
+}

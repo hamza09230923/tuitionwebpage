@@ -1,9 +1,10 @@
 import { courseFromKey, courseKey, groupLabel, yearMatches } from '../../functions/course.mjs'
 import SchoolAdmin from '../components/SchoolAdmin'
+import BrandMark from '../components/BrandMark'
 import TutorPanel from '../components/TutorPanel'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, GraduationCap, LogOut, ClipboardCheck, Library, Layers, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
+import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, LogOut, ClipboardCheck, Library, Layers, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { onAuthStateChanged } from 'firebase/auth'
 import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, deleteDoc, writeBatch } from 'firebase/firestore'
@@ -410,12 +411,14 @@ const getHomeworkForStudentInGroup = (group, studentId) => {
   return group.items.find((item) => item.sourceCollection !== 'studentHomeworks') || group.items[0] || null
 }
 
-const adminSections = [
-  { title: 'Upload', items: [
+const uploadItems = [
     ['recording', 'Add recording', Video],
     ['homework', 'Add homework', FileText],
     ['resource', 'Add resource', BookOpen],
-  ] },
+]
+
+const adminSections = [
+  { title: 'Upload', items: uploadItems },
   { title: 'Manage', items: [
     ['manage', 'Recordings', Library],
     ['manage-homework', 'Homework', Folder],
@@ -427,23 +430,64 @@ const adminSections = [
   ] },
 ]
 
-function AdminNavigation({ activeTab, onSelect }) {
+function PanelHeader({ isTeacher, name, openHandbook, signOut }) {
+  const action = 'inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 text-sm font-medium text-slate-700 hover:bg-slate-100 sm:px-3'
   return (
-    <nav aria-label="Admin sections" className="mb-4 xl:sticky xl:top-6 xl:self-start">
+    <header className="mb-6 flex items-center justify-between gap-3 border-b border-slate-200 pb-5">
+      <div className="flex min-w-0 items-center gap-3">
+        <BrandMark className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold tracking-wide text-blue-700">
+            MySchola{isTeacher && name && <span className="text-slate-600"> · {name}</span>}
+          </p>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            {isTeacher ? 'Tutor panel' : 'Admin panel'}
+          </h1>
+        </div>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        {isTeacher && (
+          <button onClick={openHandbook} aria-haspopup="dialog" className={action} title="Handbook">
+            <BookOpen size={17} /><span className="sr-only sm:not-sr-only">Handbook</span>
+          </button>
+        )}
+        <button onClick={signOut} className={action} title="Sign out">
+          <LogOut size={17} /><span className="sr-only sm:not-sr-only">Sign out</span>
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function tutorSections(canUpload, canViewHomework, canViewResources) {
+  const sections = [{ title: 'My class', items: [['students', 'Students', Users]] }]
+  const uploads = uploadItems.filter(([id]) => canUpload(id))
+  if (uploads.length) sections.push({ title: 'Upload', items: uploads })
+  const materials = [['manage', 'Recordings', Library]]
+  if (canViewHomework) materials.push(['manage-homework', 'Homework', Folder])
+  if (canViewResources) materials.push(['view-resources', 'Resources', BookOpen])
+  sections.push({ title: 'Materials', items: materials })
+  return sections
+}
+
+function PanelNavigation({ sections, activeTab, onSelect, busy, label }) {
+  return (
+    <nav aria-label={label} className="mb-4 xl:sticky xl:top-6 xl:self-start">
       <select
-        aria-label="Admin section"
+        aria-label={label}
+        disabled={busy}
         className="w-full rounded-xl border border-slate-200 bg-white p-3 font-medium text-slate-900 shadow-sm xl:hidden"
         value={activeTab}
         onChange={event => onSelect(event.target.value)}
       >
-        {adminSections.map(({ title, items }) => (
+        {sections.map(({ title, items }) => (
           <optgroup key={title} label={title}>
             {items.map(([id, label]) => <option key={id} value={id}>{title} / {label}</option>)}
           </optgroup>
         ))}
       </select>
       <div className="hidden space-y-6 rounded-2xl border border-slate-200 bg-white px-3 py-5 shadow-sm xl:block">
-        {adminSections.map(({ title, items }) => (
+        {sections.map(({ title, items }) => (
           <div key={title} className="space-y-1">
             <h2 className="px-3 pb-1 text-xs font-semibold uppercase tracking-widest text-slate-500">{title}</h2>
             {items.map(([id, label, Icon]) => (
@@ -451,7 +495,8 @@ function AdminNavigation({ activeTab, onSelect }) {
                 key={id}
                 type="button"
                 aria-current={activeTab === id ? 'page' : undefined}
-                onClick={() => onSelect(id)}
+                disabled={busy}
+                onClick={() => id !== activeTab && onSelect(id)}
                 className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   activeTab === id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
                 }`}
@@ -1947,39 +1992,13 @@ function Admin() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className={`${isTeacher ? 'max-w-6xl' : 'max-w-[1440px]'} mx-auto px-4 sm:px-6 lg:px-8 py-8`}>
-        {isTeacher && <TutorPanel
+      <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
+        <PanelHeader
+          isTeacher={isTeacher}
           name={teacherProfile?.name || teacherProfile?.displayName}
-          classes={teacherClasses}
-          rosters={teacherRosters}
-          loading={teacherRostersLoading}
-          retry={() => setRosterRefresh(value => value + 1)}
-          selectedSubject={selectedSubject}
-          chooseClass={id => changeTutorTab('students', id)}
-          tab={activeTab}
-          changeTab={changeTutorTab}
-          canUpload={teacherCanUpload}
-          canViewHomework={canViewHomework}
-          canViewResources={canManageClassMaterials}
-          busy={loading}
           openHandbook={() => setShowTutorHandbook(true)}
           signOut={signOut}
-        />}
-        {isAdmin && (
-          <header className="mb-6 flex items-center justify-between gap-3 border-b border-slate-200 pb-5">
-            <div className="flex items-center gap-3">
-              <GraduationCap aria-hidden="true" className="h-11 w-11 rounded-xl bg-blue-600 p-2 text-white" />
-              <div>
-                <p className="text-xs font-semibold tracking-wide text-blue-700">MySchola</p>
-                <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Admin panel</h1>
-              </div>
-            </div>
-            <button onClick={signOut} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
-              <LogOut aria-hidden="true" className="h-4 w-4" />
-              Sign out
-            </button>
-          </header>
-        )}
+        />
 
         {isTeacher && showTutorHandbook && (
           <div
@@ -2056,9 +2075,27 @@ function Admin() {
           </div>
         )}
 
-        <div className={isAdmin ? 'xl:grid xl:grid-cols-[224px_minmax(0,1fr)] xl:gap-6' : undefined}>
-          {isAdmin && <AdminNavigation activeTab={activeTab} onSelect={setActiveTab} />}
+        <div className="xl:grid xl:grid-cols-[224px_minmax(0,1fr)] xl:gap-6">
+          <PanelNavigation
+            label={isAdmin ? 'Admin sections' : 'Tutor sections'}
+            sections={isAdmin ? adminSections : tutorSections(teacherCanUpload, canViewHomework, canManageClassMaterials)}
+            activeTab={activeTab}
+            onSelect={isAdmin ? setActiveTab : changeTutorTab}
+            busy={isTeacher && (loading || !teacherClasses.some(course => course.id === selectedSubject))}
+          />
           <div className="min-w-0">
+            {isTeacher && (
+              <TutorPanel
+                classes={teacherClasses}
+                rosters={teacherRosters}
+                loading={teacherRostersLoading}
+                retry={() => setRosterRefresh(value => value + 1)}
+                selectedSubject={selectedSubject}
+                chooseClass={id => changeTutorTab('students', id)}
+                tab={activeTab}
+                busy={loading}
+              />
+            )}
 
         {message && (
           <div className={`mb-6 p-4 rounded-lg ${
