@@ -165,7 +165,7 @@ function Recordings() {
         }
 
         const recordingsData = [...subjectRecordingsData, ...studentRecordingsData]
-          .filter(recording => recording.approvalStatus === 'approved' || !recording.approvalStatus)
+          .filter(recording => recording.approvalStatus !== 'rejected')
           .sort((a, b) => {
             const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
             const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))

@@ -1,15 +1,18 @@
+import SchoolAdmin from '../components/SchoolAdmin'
+import ClassRegister from '../components/ClassRegister'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { onAuthStateChanged } from 'firebase/auth'
-import { addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, orderBy, deleteDoc, writeBatch } from 'firebase/firestore'
+import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, orderBy, deleteDoc, writeBatch } from 'firebase/firestore'
 import { createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster, migrateLegacyMaterialsToR2 } from '../api/functionsClient'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { openR2Material } from '../utils/r2MaterialAccess'
 import { getAqaResourceTopics, resourceTitleWithTopic, RESOURCE_TYPES } from '../utils/resourceTopics'
 import {
+  getClassTime,
   buildClassGroupRecords,
   buildStudentClassLists,
   normalizeTierLabel,
@@ -449,7 +452,7 @@ function Admin() {
   const [subjects, setSubjects] = useState([])
   const [selectedSubject, setSelectedSubject] = useState('')
   const [selectedSubjectData, setSelectedSubjectData] = useState(null)
-  const [activeTab, setActiveTab] = useState('recording') // 'recording', 'homework', 'approve', 'manage', 'manage-homework', or 'view-submissions'
+  const [activeTab, setActiveTab] = useState('recording')
   const [showTutorHandbook, setShowTutorHandbook] = useState(false)
   
   // Recording form
@@ -461,9 +464,6 @@ function Admin() {
   const [recordingAudience, setRecordingAudience] = useState('subject')
   const [selectedRecordingStudentId, setSelectedRecordingStudentId] = useState('')
   
-  // Approval
-  const [pendingRecordings, setPendingRecordings] = useState([])
-  const [pendingRecordingsLoading, setPendingRecordingsLoading] = useState(false)
   const [managedRecordings, setManagedRecordings] = useState([])
   const [managedRecordingsLoading, setManagedRecordingsLoading] = useState(false)
   const [deletingRecordingId, setDeletingRecordingId] = useState('')
@@ -520,8 +520,6 @@ function Admin() {
   const [copiedZoomClassId, setCopiedZoomClassId] = useState('')
   const isAdmin = userRole === 'admin'
   const isTeacher = userRole === 'teacher'
-  const isScopedTeacher = isTeacher && ['fawwaz@myschola.co.uk', 'jafren@myschola.co.uk', 'lionel@myschola.co.uk']
-    .includes(String(auth.currentUser?.email || teacherProfile?.email || '').trim().toLowerCase())
 
   useEffect(() => {
     if (!showTutorHandbook) return undefined
@@ -537,12 +535,25 @@ function Admin() {
       window.removeEventListener('keydown', closeOnEscape)
     }
   }, [showTutorHandbook])
-  const isFawwazTeacher = isTeacher && ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'].includes(String(teacherProfile?.email || '').trim().toLowerCase())
-  const canViewHomework = !isScopedTeacher || isFawwazTeacher
+  const canManageClassMaterials = isTeacher && (teacherProfile?.classTutor === true ||
+    ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'].includes(String(teacherProfile?.email || '').trim().toLowerCase()))
+  const canViewHomework = isAdmin || canManageClassMaterials
+  const canDelete = item => isAdmin || (isTeacher && auth.currentUser?.uid && item.createdBy === auth.currentUser.uid)
+
+  const deleteResource = async resource => {
+    if (!canDelete(resource) || !window.confirm('Delete "' + resource.title + '" for the class?')) return
+    try {
+      await deleteDoc(doc(db, 'resources', resource.id))
+      setTeacherResources(current => current.filter(item => item.id !== resource.id))
+      setMessage('Resource deleted successfully!')
+    } catch {
+      setMessage('Failed to delete resource')
+    }
+  }
   const teacherSubjects = Array.isArray(teacherProfile?.subjects) ? teacherProfile.subjects : []
   const teacherPermissions = Array.isArray(teacherProfile?.permissions) ? teacherProfile.permissions : []
   const teacherClasses = isTeacher
-    ? subjects.map((subject) => {
+    ? subjects.filter(subject => teacherSubjects.includes(subject.id)).map((subject) => {
         const tier = normalizeTierLabel(
           subject.id,
           teacherProfile?.classTiers?.[subject.id]
@@ -552,13 +563,14 @@ function Admin() {
           name: getCanonicalSubjectName(subject),
           tier,
           examBoard: teacherProfile?.classBoards?.[subject.id] || '',
+          timetable: getClassTime(subject, { tier, examBoard: teacherProfile.classBoards?.[subject.id] }),
           zoomLink: resolveClassZoomLink(subject, subject.id, tier)
         }
       })
     : []
 
   useEffect(() => {
-    if (!authenticated || !isScopedTeacher || !teacherProfile) {
+    if (!authenticated || !isTeacher || !teacherProfile) {
       setTeacherRosters({})
       setTeacherRostersLoading(false)
       return
@@ -566,7 +578,7 @@ function Admin() {
 
     let cancelled = false
     const assignedSubjects = (Array.isArray(teacherProfile.subjects) ? teacherProfile.subjects : [])
-      .filter((subjectId) => ['foundation', 'all-levels'].includes(
+      .filter((subjectId) => ['foundation', 'higher', 'all-levels'].includes(
         String(teacherProfile.classTiers?.[subjectId] || '').trim().toLowerCase()
       ))
 
@@ -587,16 +599,16 @@ function Admin() {
     return () => {
       cancelled = true
     }
-  }, [authenticated, isScopedTeacher, teacherProfile])
+  }, [authenticated, isTeacher, teacherProfile])
 
   useEffect(() => {
-    if (!authenticated || !isFawwazTeacher || activeTab !== 'view-resources' || !selectedSubject) return
+    if (isTeacher) setTeacherResources([])
+    if (!authenticated || !canManageClassMaterials || activeTab !== 'view-resources' || !selectedSubject) return
     let cancelled = false
-    setTeacherResources([])
     setTeacherResourcesLoading(true)
     getDocs(query(collection(db, 'resources'),
       where('subjectId', '==', selectedSubject),
-      where('tier', '==', teacherProfile.classTiers?.[selectedSubject]),
+      where('tier', '==', selectedSubject.startsWith('english_') ? null : teacherProfile.classTiers?.[selectedSubject]),
       where('examBoard', '==', teacherProfile.classBoards?.[selectedSubject])
     )).then((snapshot) => {
       if (!cancelled) setTeacherResources(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })))
@@ -606,7 +618,7 @@ function Admin() {
       if (!cancelled) setTeacherResourcesLoading(false)
     })
     return () => { cancelled = true }
-  }, [authenticated, isFawwazTeacher, activeTab, selectedSubject, teacherProfile])
+  }, [authenticated, isTeacher, canManageClassMaterials, activeTab, selectedSubject, teacherProfile])
 
   const openTeacherResource = async (resource) => {
     try {
@@ -623,12 +635,12 @@ function Admin() {
   const teacherCanUseSubject = (subjectId) => !isTeacher || teacherSubjects.includes(subjectId)
   const teacherCanUpload = (materialType) => {
     if (isAdmin) return true
-    if (materialType !== 'recording' && !isFawwazTeacher) return false
+    if (materialType !== 'recording' && !canManageClassMaterials) return false
     if (!isTeacher || !teacherCanUseSubject(selectedSubject)) return false
     const permission = { recording: 'upload_recordings', homework: 'upload_homework', resource: 'upload_resources' }[materialType]
     const assignedTier = String(teacherProfile?.classTiers?.[selectedSubject] || '').toLowerCase()
     return teacherPermissions.includes(permission) &&
-      assignedTier === (isEnglishSubjectData(selectedSubjectData) ? 'all-levels' : 'foundation')
+      (isEnglishSubjectData(selectedSubjectData) ? assignedTier === 'all-levels' : ['foundation', 'higher'].includes(assignedTier))
   }
   const recipientRosterRequiresRoute = ['recording', 'homework', 'resource'].includes(activeTab) &&
     !isEnglishSubjectData(selectedSubjectData)
@@ -747,6 +759,15 @@ function Admin() {
   }, [navigate])
 
   useEffect(() => {
+    if (!authenticated || !isTeacher || !auth.currentUser) return
+    return onSnapshot(doc(db, 'teachers', auth.currentUser.uid), snapshot => {
+      if (snapshot.exists()) setTeacherProfile(snapshot.data())
+      else setAuthenticated(false)
+    }, () => setAuthenticated(false))
+  }, [authenticated, isTeacher])
+
+  useEffect(() => {
+    let cancelled = false
     const loadSubjects = async () => {
       try {
         let subjectsData
@@ -771,11 +792,13 @@ function Admin() {
             const nameSort = getCanonicalSubjectName(a).localeCompare(getCanonicalSubjectName(b))
             return nameSort || a.id.localeCompare(b.id)
           })
+        if (cancelled) return
         setSubjects(subjectsData)
         if (subjectsData.length > 0) {
           const firstSubject = subjectsData[0]
-          setSelectedSubject(firstSubject.id)
-          setSelectedSubjectData(firstSubject)
+          setSelectedSubject(current => subjectsData.some(s => s.id === current) ? current : firstSubject.id)
+        } else {
+          setSelectedSubject('')
         }
       } catch (err) {
         console.error('Error loading subjects:', err)
@@ -785,66 +808,12 @@ function Admin() {
     if (authenticated) {
       loadSubjects()
     }
+    return () => { cancelled = true }
   }, [authenticated, isTeacher, teacherProfile])
 
   useEffect(() => {
-    const loadPendingRecordings = async () => {
-      if (activeTab === 'approve' && authenticated && isAdmin) {
-        setPendingRecordingsLoading(true)
-        try {
-          const recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('approvalStatus', '==', 'pending')
-          )
-          const recordingsSnapshot = await getDocs(recordingsQuery)
-          const recordingsData = await Promise.all(
-            recordingsSnapshot.docs.map(async (recordingDoc) => {
-              const data = recordingDoc.data()
-              // Get subject name
-              let subjectName = subjects.find((subject) => subject.id === data.subjectId)
-                ? getCanonicalSubjectName(subjects.find((subject) => subject.id === data.subjectId))
-                : 'Unknown'
-
-              if (data.subjectId) {
-                try {
-                  const subjectDocRef = doc(db, 'subjects', data.subjectId)
-                  const subjectDoc = await getDoc(subjectDocRef)
-                  if (subjectDoc.exists() && subjectName === 'Unknown') {
-                    subjectName = getCanonicalSubjectName({
-                      id: subjectDoc.id,
-                      ...subjectDoc.data()
-                    })
-                  }
-                } catch (err) {
-                  console.error('Error fetching subject:', err)
-                }
-              }
-              return {
-                id: recordingDoc.id,
-                ...data,
-                subjectName
-              }
-            })
-          )
-          setPendingRecordings(
-            recordingsData.sort((a, b) => {
-              const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
-              const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))
-              return dateB - dateA
-            })
-          )
-        } catch (err) {
-          console.error('Error loading pending recordings:', err)
-        } finally {
-          setPendingRecordingsLoading(false)
-        }
-      }
-    }
-    loadPendingRecordings()
-  }, [activeTab, authenticated, subjects, isAdmin])
-
-  useEffect(() => {
     const loadManagedRecordings = async () => {
+      if (isTeacher) setManagedRecordings([])
       if (activeTab !== 'manage' || !authenticated || !selectedSubject) {
         return
       }
@@ -857,7 +826,7 @@ function Admin() {
             collection(db, 'recordings'),
             where('subjectId', '==', selectedSubject),
             ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isFawwazTeacher ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
+            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
             ...(isTeacher && teacherProfile?.recordingsVisibleAfter ? [where('date', '>=', teacherProfile.recordingsVisibleAfter)] : []),
             orderBy('date', 'desc')
           )
@@ -868,7 +837,7 @@ function Admin() {
             collection(db, 'recordings'),
             where('subjectId', '==', selectedSubject),
             ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isFawwazTeacher ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
+            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
             ...(isTeacher && teacherProfile?.recordingsVisibleAfter ? [where('date', '>=', teacherProfile.recordingsVisibleAfter), orderBy('date', 'desc')] : [])
           )
           recordingsSnapshot = await getDocs(recordingsQuery)
@@ -883,12 +852,11 @@ function Admin() {
           }))
 
         let studentRecordingsData = []
-        if (!isScopedTeacher) {
+        if (!isTeacher) {
           try {
             const studentRecordingsQuery = query(
               collection(db, 'studentRecordings'),
-              where('subjectId', '==', selectedSubject),
-              ...(isTeacher ? [where('tier', '==', 'Foundation')] : [])
+              where('subjectId', '==', selectedSubject)
             )
             const studentRecordingsSnapshot = await getDocs(studentRecordingsQuery)
             studentRecordingsData = studentRecordingsSnapshot.docs
@@ -920,7 +888,7 @@ function Admin() {
     }
 
     loadManagedRecordings()
-  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, isScopedTeacher, isFawwazTeacher, canViewHomework, teacherProfile])
+  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, canManageClassMaterials, canViewHomework, teacherProfile])
 
   useEffect(() => {
     const shouldLoadStudents = isAdmin && ['recording', 'homework', 'resource', 'manage', 'manage-homework', 'view-submissions'].includes(activeTab)
@@ -977,6 +945,7 @@ function Admin() {
 
   useEffect(() => {
     const loadManagedHomeworks = async () => {
+      if (isTeacher) setManagedHomeworks([])
       if (activeTab !== 'manage-homework' || !authenticated || !selectedSubject || !canViewHomework) {
         return
       }
@@ -987,7 +956,7 @@ function Admin() {
           collection(db, 'homeworks'),
           where('subjectId', '==', selectedSubject),
           ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isFawwazTeacher ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : [])
+            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : [])
         )
 
         const homeworksSnapshot = await getDocs(homeworksQuery)
@@ -1000,12 +969,11 @@ function Admin() {
           }))
 
         let studentHomeworksData = []
-        if (!isScopedTeacher) {
+        if (!isTeacher) {
           try {
             const studentHomeworksQuery = query(
               collection(db, 'studentHomeworks'),
-              where('subjectId', '==', selectedSubject),
-              ...(isTeacher ? [where('tier', '==', 'Foundation')] : [])
+              where('subjectId', '==', selectedSubject)
             )
             const studentHomeworksSnapshot = await getDocs(studentHomeworksQuery)
             studentHomeworksData = studentHomeworksSnapshot.docs
@@ -1037,7 +1005,7 @@ function Admin() {
     }
 
     loadManagedHomeworks()
-  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, isScopedTeacher, isFawwazTeacher, canViewHomework, teacherProfile])
+  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, canManageClassMaterials, canViewHomework, teacherProfile])
 
   useEffect(() => {
     const loadSubmissions = async () => {
@@ -1210,7 +1178,7 @@ function Admin() {
     setSelectedResourceStudentIds([])
     setRosterFilter('all')
     setSubmissionFilter('all')
-  }, [selectedSubject, subjects, isTeacher, isScopedTeacher, teacherProfile])
+  }, [selectedSubject, subjects, isTeacher, teacherProfile])
 
   useEffect(() => {
     setResourceTopic('')
@@ -1221,7 +1189,7 @@ function Admin() {
   const isEnglishSubject = () => {
     return isEnglishSubjectData(selectedSubjectData)
   }
-  const lockedExamBoard = (isTeacher && teacherProfile?.classBoards?.[selectedSubject]) || getLockedExamBoard(selectedSubjectData)
+  const lockedExamBoard = isTeacher ? teacherProfile?.classBoards?.[selectedSubject] : ''
   const examBoardOptions = lockedExamBoard ? [lockedExamBoard] : ['AQA', 'Edexcel']
 
   const uploadFileWithProgress = (
@@ -1312,8 +1280,8 @@ function Admin() {
       setMessage('Please select a tier (Foundation or Higher)')
       return
     }
-    if (isTeacher && !isEnglishSubject() && tier !== 'Foundation') {
-      setMessage('This teacher account can only upload Foundation class recordings')
+    if (isTeacher && !isEnglishSubject() && tier !== teacherProfile?.classTiers?.[selectedSubject]) {
+      setMessage('Select your assigned tier to upload recordings')
       return
     }
 
@@ -1344,7 +1312,7 @@ function Admin() {
         setUploadProgress,
         RECORDING_UPLOAD_TIMEOUT_MS
       )
-      const pendingRecording = {
+      const recordingPayload = {
         subjectId: selectedSubject,
         title: recordingTitle,
         examBoard: examBoard,
@@ -1357,7 +1325,7 @@ function Admin() {
         studentEmail: recordingAudience === 'student' ? selectedRecordingStudent?.email || null : null
       }
 
-      await createRecording(pendingRecording)
+      await createRecording(recordingPayload)
 
       setRecordingTitle('')
       setRecordingFile(null)
@@ -1377,52 +1345,7 @@ function Admin() {
     }
   }
 
-  const handleApproveRecording = async (recordingId) => {
-    try {
-      await updateDoc(doc(db, 'recordings', recordingId), {
-        approvalStatus: 'approved',
-        approvedAt: serverTimestamp()
-      })
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
-      setManagedRecordings((current) => current.map((recording) => (
-        recording.id === recordingId
-          ? { ...recording, approvalStatus: 'approved', approvedAt: new Date() }
-          : recording
-      )))
-      setMessage('Recording approved successfully!')
-      setTimeout(() => setMessage(''), 3000)
-    } catch (err) {
-      console.error('Error approving recording:', err)
-      setMessage('Failed to approve recording')
-    }
-  }
-
-  const handleRejectRecording = async (recordingId) => {
-    try {
-      await updateDoc(doc(db, 'recordings', recordingId), {
-        approvalStatus: 'rejected',
-        rejectedAt: serverTimestamp()
-      })
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
-      setManagedRecordings((current) => current.map((recording) => (
-        recording.id === recordingId
-          ? { ...recording, approvalStatus: 'rejected', rejectedAt: new Date() }
-          : recording
-      )))
-      setMessage('Recording rejected')
-      setTimeout(() => setMessage(''), 3000)
-    } catch (err) {
-      console.error('Error rejecting recording:', err)
-      setMessage('Failed to reject recording')
-    }
-  }
-
   const handleDeleteRecording = async (recordingId, recordingTitle, collectionName = 'recordings') => {
-    if (!isAdmin) {
-      setMessage('Only admins can delete recordings')
-      return
-    }
-
     const isStudentRecording = collectionName === 'studentRecordings'
     const confirmed = window.confirm(
       `Delete "${recordingTitle}"? This removes the ${isStudentRecording ? 'student-specific ' : ''}recording from Firestore and students will lose access immediately.`
@@ -1436,7 +1359,6 @@ function Admin() {
     setDeletingRecordingId(deleteKey)
     try {
       await deleteDoc(doc(db, collectionName, recordingId))
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
       setManagedRecordings((current) => current.filter((recording) => (
         recording.id !== recordingId || getRecordingCollection(recording) !== collectionName
       )))
@@ -1642,18 +1564,6 @@ function Admin() {
     })
   }
 
-  const getStatusStyles = (status) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-700'
-      case 'rejected':
-        return 'bg-red-100 text-red-700'
-      case 'pending':
-      default:
-        return 'bg-yellow-100 text-yellow-700'
-    }
-  }
-
   const formatHomeworkDate = (timestamp) => {
     if (!timestamp) {
       return 'No due date'
@@ -1797,8 +1707,8 @@ function Admin() {
       setMessage('Select the exam board and Foundation or Higher tier before uploading')
       return
     }
-    if (isTeacher && !isEnglishSubject() && tier !== 'Foundation') {
-      setMessage('This teacher account can only upload Foundation class homework')
+    if (isTeacher && !isEnglishSubject() && tier !== teacherProfile?.classTiers?.[selectedSubject]) {
+      setMessage('Select your assigned tier to upload homework')
       return
     }
 
@@ -2055,11 +1965,9 @@ function Admin() {
           {isTeacher && (
             <>
               <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
-                {isFawwazTeacher
+                {canManageClassMaterials
                   ? 'You can view recordings, homework and resources, and upload materials for your assigned classes. Uploads are published to your class automatically.'
-                  : isScopedTeacher
-                  ? 'You can upload recordings for your assigned classes. The MySchola team assigns homework.'
-                  : 'You can upload recordings and view homework for your assigned classes. The MySchola team assigns homework.'}
+                  : 'You can upload recordings for your assigned classes. The MySchola team assigns homework.'}
               </div>
               <section className="mt-4 rounded-xl border border-gray-200 bg-white p-5" aria-labelledby="teacher-classes-heading">
                 <h2 id="teacher-classes-heading" className="text-lg font-semibold text-gray-900">
@@ -2080,9 +1988,10 @@ function Admin() {
                         <p className="mt-1 text-sm text-gray-600">
                           {[classItem.tier, classItem.examBoard].filter(Boolean).join(' · ') || 'Class details unavailable'}
                         </p>
+                        {classItem.timetable && <p className="mt-1 font-medium text-indigo-800">{classItem.timetable}</p>}
                         {classItem.zoomLink ? (
                           <div className="mt-3 space-y-2">
-                            {isScopedTeacher && (
+                            {isTeacher && (
                               <div>
                                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Zoom link</p>
                                 <a
@@ -2105,7 +2014,7 @@ function Admin() {
                                 <ExternalLink className="h-4 w-4" aria-hidden="true" />
                                 Join Zoom class
                               </a>
-                              {isScopedTeacher && (
+                              {isTeacher && (
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -2126,24 +2035,8 @@ function Admin() {
                         ) : (
                           <p className="mt-3 text-sm text-amber-700">Zoom link not set for this class.</p>
                         )}
-                        {isScopedTeacher && (
-                          <div className="mt-4 border-t border-gray-100 pt-3">
-                            <h4 className="text-sm font-medium text-gray-800">Students in this class</h4>
-                            {teacherRostersLoading ? (
-                              <p className="mt-1 text-sm text-gray-500">Loading students...</p>
-                            ) : teacherRosters[classItem.id]?.error ? (
-                              <p className="mt-1 text-sm text-red-600">Could not load this class roster.</p>
-                            ) : teacherRosters[classItem.id]?.students?.length ? (
-                              <ul className="mt-1 space-y-1 text-sm text-gray-600">
-                                {teacherRosters[classItem.id].students.map((student) => (
-                                  <li key={student.id}>{student.name}</li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="mt-1 text-sm text-gray-500">No students are currently enrolled in this class.</p>
-                            )}
-                          </div>
-                        )}
+                        <ClassRegister key={classItem.id + classItem.tier + classItem.examBoard}
+                          loading={teacherRostersLoading} roster={teacherRosters[classItem.id]} />
                       </li>
                     ))}
                   </ul>
@@ -2230,6 +2123,10 @@ function Admin() {
 
         {/* Tabs */}
         <div className="flex gap-2 mb-6 flex-wrap">
+          {isAdmin && <button onClick={() => setActiveTab('school')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 font-medium ${activeTab === 'school' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
+            <Users className="h-4 w-4" />Students &amp; Classes
+          </button>}
           <button
             onClick={() => setActiveTab('recording')}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
@@ -2266,22 +2163,6 @@ function Admin() {
             Add Resource
           </button>
           <button
-            onClick={() => setActiveTab('approve')}
-            className={`${!isAdmin ? 'hidden ' : ''} flex items-center gap-2 px-4 py-2 rounded-lg transition relative ${
-              activeTab === 'approve'
-                ? 'bg-purple-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <CheckCircle className="h-4 w-4" />
-            Approve Recordings
-            {pendingRecordings.length > 0 && (
-              <span className="ml-1 bg-red-500 text-white text-xs rounded-full px-2 py-0.5">
-                {pendingRecordings.length}
-              </span>
-            )}
-          </button>
-          <button
             onClick={() => setActiveTab('manage')}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
               activeTab === 'manage'
@@ -2292,7 +2173,7 @@ function Admin() {
             <Video className="h-4 w-4" />
             Manage Recordings
           </button>
-          {isFawwazTeacher && (
+          {canManageClassMaterials && (
             <button onClick={() => setActiveTab('view-resources')}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${activeTab === 'view-resources' ? 'bg-amber-700 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}>
               <BookOpen className="h-4 w-4" />View Resources
@@ -2346,7 +2227,8 @@ function Admin() {
         )}
 
         {/* Subject Selection */}
-        {activeTab !== 'class-groups' && (
+        {activeTab === 'school' && isAdmin && <SchoolAdmin />}
+        {!['class-groups', 'school'].includes(activeTab) && (
         <div className={`rounded-lg shadow-sm border p-6 mb-6 ${
           activeTab === 'view-submissions'
             ? 'bg-purple-50 border-purple-200'
@@ -2393,7 +2275,7 @@ function Admin() {
           <form onSubmit={handleSubmitRecording} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Add New Recording</h2>
             <p className="text-sm text-gray-600 mb-6">
-              Recordings will be pending approval before students can view them.
+              Recordings are visible to the selected students immediately after upload.
             </p>
             
             <div className="space-y-4">
@@ -2438,13 +2320,13 @@ function Admin() {
                   </label>
                   <select
                     value={tier}
-                    onChange={(e) => setTier(e.target.value)}
+                    disabled={isTeacher} onChange={(e) => setTier(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                     required
                   >
                     <option value="">Select Tier</option>
                     <option value="Foundation">Foundation</option>
-                    {!isScopedTeacher && <option value="Higher">Higher</option>}
+                    <option value="Higher">Higher</option>
                   </select>
                 </div>
               )}
@@ -2548,101 +2430,9 @@ function Admin() {
               className="mt-6 w-full bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Save className="h-4 w-4" />
-              {loading ? 'Adding...' : 'Add Recording (Pending Approval)'}
+              {loading ? 'Adding...' : 'Publish Recording'}
             </button>
           </form>
-        )}
-
-        {/* Approval Tab */}
-        {activeTab === 'approve' && isAdmin && (
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-            <h2 className="text-xl font-semibold text-gray-900 mb-4">Approve Recordings</h2>
-            <p className="text-sm text-gray-600 mb-6">
-              Review and approve pending recordings. Only approved recordings will be visible to students.
-            </p>
-
-            {pendingRecordingsLoading ? (
-              <div className="text-center py-8 text-gray-600">
-                Loading pending recordings...
-              </div>
-            ) : pendingRecordings.length === 0 ? (
-              <div className="text-center py-8">
-                <CheckCircle className="h-12 w-12 text-green-500 mx-auto mb-4" />
-                <p className="text-gray-600">No pending recordings to approve.</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {pendingRecordings.map((recording) => (
-                  <div
-                    key={recording.id}
-                    className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                          {recording.title}
-                        </h3>
-                        <div className="space-y-1 text-sm text-gray-600">
-                          <p><span className="font-medium">Subject:</span> {recording.subjectName}</p>
-                          <p><span className="font-medium">Exam Board:</span> {recording.examBoard}</p>
-                          {recording.tier && (
-                            <p><span className="font-medium">Tier:</span> {recording.tier}</p>
-                          )}
-                          {recording.visibility === 'student' && (
-                            <p>
-                              <span className="font-medium">Student:</span>{' '}
-                              {recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'}
-                            </p>
-                          )}
-                          {recording.date && (
-                            <p><span className="font-medium">Date:</span> {
-                              recording.date.toDate ? 
-                                recording.date.toDate().toLocaleDateString('en-GB') : 
-                                'N/A'
-                            }</p>
-                          )}
-                        </div>
-                        <a
-                          href={recording.videoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm mt-2"
-                        >
-                          <Video className="h-4 w-4" />
-                          Preview Video
-                        </a>
-                      </div>
-                      <div className="flex gap-2 ml-4">
-                        <button
-                          onClick={() => handleApproveRecording(recording.id)}
-                          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition flex items-center gap-2"
-                        >
-                          <CheckCircle className="h-4 w-4" />
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => handleRejectRecording(recording.id)}
-                          className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition"
-                        >
-                          Reject
-                        </button>
-                        {isAdmin && (
-                          <button
-                            onClick={() => handleDeleteRecording(recording.id, recording.title)}
-                            disabled={deletingRecordingId === getRecordingDeleteKey(recording.id)}
-                            className="px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-black transition flex items-center gap-2 disabled:opacity-50"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            {deletingRecordingId === getRecordingDeleteKey(recording.id) ? 'Deleting...' : 'Delete'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         )}
 
         {activeTab === 'manage' && (
@@ -2656,7 +2446,7 @@ function Admin() {
               </div>
               {!isAdmin && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-md px-3 py-2">
-                  Delete is limited to admin accounts.
+                  You can delete your own uploads.
                 </div>
               )}
             </div>
@@ -2675,7 +2465,7 @@ function Admin() {
                 {managedRecordings.map((recording) => {
                   const targetStudents = getRecordingTargetStudents(recording, enrolledStudents)
                   const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(recording, student))
-                  const isPublished = !recording.approvalStatus || recording.approvalStatus === 'approved'
+                  const isPublished = recording.approvalStatus !== 'rejected'
                   const accessStudents = matchingStudents.filter((student) => isPublished && !isRecordingHiddenForStudent(recording, student))
                   const removedStudents = matchingStudents.filter((student) => isRecordingHiddenForStudent(recording, student))
 
@@ -2691,9 +2481,6 @@ function Admin() {
                               {recording.title}
                             </h3>
                             {renderCourseTierBadge(recording.tier, recording.subjectId, !recording.r2Key)}
-                            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${getStatusStyles(recording.approvalStatus)}`}>
-                              {recording.approvalStatus || 'approved'}
-                            </span>
                             {recording.visibility === 'student' && (
                               <span className="inline-flex items-center rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700">
                                 Specific student
@@ -2705,7 +2492,7 @@ function Admin() {
                             <p>
                               <span className="font-medium">Access:</span>{' '}
                               {recording.visibility === 'student'
-                                ? isScopedTeacher ? 'Specific student' : recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'
+                                ? isTeacher ? 'Specific student' : recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'
                                 : isAdmin
                                   ? `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`
                                   : `All enrolled ${recording.tier ? `${recording.tier} ` : ''}students in this class`}
@@ -2775,7 +2562,7 @@ function Admin() {
                                         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
                                           courseRestriction ? 'bg-slate-100 text-slate-700' : isHidden ? 'bg-red-100 text-red-700' : canAccess ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'
                                         }`}>
-                                          {courseRestriction || (isHidden ? 'Access removed' : canAccess ? 'Can access' : 'Not approved / no access')}
+                                          {courseRestriction || (isHidden ? 'Access removed' : canAccess ? 'Can access' : 'Unavailable')}
                                         </span>
                                         {isAdmin && !courseRestriction && !isHidden && (
                                           <button
@@ -2810,7 +2597,7 @@ function Admin() {
                           )}
                         </div>
 
-                        {isAdmin && (
+                        {canDelete(recording) && (
                           <button
                             onClick={() => handleDeleteRecording(recording.id, recording.title, getRecordingCollection(recording))}
                             disabled={deletingRecordingId === getRecordingDeleteKey(recording.id, getRecordingCollection(recording))}
@@ -2892,7 +2679,7 @@ function Admin() {
                             <p>
                               <span className="font-medium">Access:</span>{' '}
                               {homework.visibility === 'student'
-                                ? isScopedTeacher ? 'Specific student' : homework.studentName || homework.studentEmail || homework.studentId || 'Specific student'
+                                ? isTeacher ? 'Specific student' : homework.studentName || homework.studentEmail || homework.studentId || 'Specific student'
                                 : isAdmin
                                   ? `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`
                                   : `All enrolled ${homework.tier ? `${homework.tier} ` : ''}students in this class`}
@@ -2999,14 +2786,14 @@ function Admin() {
                           )}
                         </div>
 
-                        <button
+                        {canDelete(homework) && <button
                           onClick={() => handleDeleteHomework(homework.id, homework.title, getHomeworkCollection(homework))}
                           disabled={deletingHomeworkId === getHomeworkDeleteKey(homework.id, getHomeworkCollection(homework))}
                           className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition disabled:opacity-50 whitespace-nowrap"
                         >
                           <Trash2 className="h-4 w-4" />
                           {deletingHomeworkId === getHomeworkDeleteKey(homework.id, getHomeworkCollection(homework)) ? 'Deleting...' : 'Delete'}
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   )
@@ -3074,10 +2861,10 @@ function Admin() {
                 </div>
                 {!isEnglishSubject() && <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Tier *</label>
-                  <select value={tier} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                  <select value={tier} disabled={isTeacher} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
                     <option value="">Select Tier</option>
                     <option value="Foundation">Foundation</option>
-                    {!isScopedTeacher && <option value="Higher">Higher</option>}
+                    <option value="Higher">Higher</option>
                   </select>
                 </div>}
               </div>
@@ -3220,7 +3007,7 @@ function Admin() {
           </form>
         )}
 
-        {isFawwazTeacher && activeTab === 'view-resources' && (
+        {canManageClassMaterials && activeTab === 'view-resources' && (
           <section className="rounded-lg border border-gray-200 bg-white p-6">
             <h2 className="mb-4 text-xl font-semibold text-gray-900">Class resources</h2>
             {teacherResourcesLoading ? <p role="status">Loading resources...</p> : teacherResources.length === 0
@@ -3232,6 +3019,8 @@ function Admin() {
                   <button type="button" onClick={() => openTeacherResource(resource)} className="mt-2 inline-flex items-center gap-2 text-sm text-indigo-700 hover:underline">
                     <Download className="h-4 w-4" />Open resource
                   </button>
+                  {canDelete(resource) && <button type="button" onClick={() => deleteResource(resource)}
+                    className="ml-4 mt-2 text-sm font-medium text-red-700 hover:underline">Delete</button>}
                 </li>
               ))}</ul>}
           </section>
@@ -3310,10 +3099,10 @@ function Admin() {
                 </div>
                 {!isEnglishSubject() && <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Tier *</label>
-                  <select value={tier} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                  <select value={tier} disabled={isTeacher} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
                     <option value="">Select Tier</option>
                     <option value="Foundation">Foundation</option>
-                    {!isScopedTeacher && <option value="Higher">Higher</option>}
+                    <option value="Higher">Higher</option>
                   </select>
                 </div>}
               </div>

@@ -211,3 +211,8 @@ export const buildStudentClassLists = (students, subjects) => {
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
+
+export const courseKey = settings =>
+  ((settings?.examBoard || '') + '-' + (settings?.tier || 'all-levels')).toLowerCase()
+
+export const getClassTime = (subject, settings) => subject.classTimes?.[courseKey(settings)] || ''

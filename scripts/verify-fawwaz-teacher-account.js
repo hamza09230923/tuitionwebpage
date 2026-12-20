@@ -18,7 +18,7 @@ import {
 
 const IS_LIONEL = process.argv.includes('--teacher=lionel')
 const EMAIL = IS_LIONEL ? 'lionel@myschola.co.uk' : 'fawwaz@myschola.co.uk'
-const SUBJECTS = IS_LIONEL ? ['physics_001', 'chemistry_001'] : ['physics_001', 'chemistry_001', 'biology_001', 'maths_001']
+const SUBJECTS = ['physics_001', 'chemistry_001', 'biology_001', 'maths_001']
 const BLOCKED_SUBJECT = 'english_lang_001'
 const BASE_URL = 'https://us-central1-myschola-5ec1f.cloudfunctions.net'
 
@@ -123,8 +123,9 @@ const main = async () => {
 
     await expectDenied('unassigned English subject document', () => getDoc(doc(db, 'subjects', BLOCKED_SUBJECT)))
     if (IS_LIONEL) {
-      for (const subjectId of ['maths_001', 'biology_001']) {
-        await expectDenied(`unassigned ${subjectId}`, () => getDoc(doc(db, 'subjects', subjectId)))
+      for (const subjectId of SUBJECTS) {
+        const board = subjectId === 'maths_001' ? 'Edexcel' : 'AQA'
+        assert(teacher.classBoards?.[subjectId] === board, `Incorrect exam board for ${subjectId}`)
       }
     }
     await expectDenied('Higher-tier recordings query', () => getDocs(query(

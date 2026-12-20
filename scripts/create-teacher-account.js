@@ -22,7 +22,9 @@ const TEACHER_PROFILES = {
     email: 'lionel@myschola.co.uk',
     classes: [
       { subjectId: 'physics_001', tier: 'Foundation', examBoard: 'AQA' },
-      { subjectId: 'chemistry_001', tier: 'Foundation', examBoard: 'AQA' }
+      { subjectId: 'chemistry_001', tier: 'Foundation', examBoard: 'AQA' },
+      { subjectId: 'biology_001', tier: 'Foundation', examBoard: 'AQA' },
+      { subjectId: 'maths_001', tier: 'Foundation', examBoard: 'Edexcel' }
     ],
     permissions: ['view_recordings', 'upload_recordings', 'view_homework', 'upload_homework', 'view_resources', 'upload_resources']
   },

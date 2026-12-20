@@ -1,7 +1,7 @@
 const normalize = (value) => String(value || '').trim().toLowerCase()
 
 // Tutors using Fawwaz's class-material permissions; assignments still scope access.
-const isFawwazTeacher = (teacher) => ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'].includes(normalize(teacher?.email))
+const canManageClassMaterials = (teacher) => teacher?.classTutor === true || ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'].includes(normalize(teacher?.email))
 
 const assertTeacherClassMaterialAccess = (teacher, { subjectId, tier, examBoard, materialType, action, date }) => {
   const permissions = {
@@ -12,7 +12,7 @@ const assertTeacherClassMaterialAccess = (teacher, { subjectId, tier, examBoard,
   if (!teacher || !Array.isArray(teacher.subjects) || !teacher.subjects.includes(subjectId)) {
     throw new Error('This teacher is not assigned to the selected class')
   }
-  if (!isFawwazTeacher(teacher) && (materialType === 'resource' || (action === 'upload' && materialType === 'homework'))) {
+  if (!canManageClassMaterials(teacher) && (materialType === 'resource' || (action === 'upload' && materialType === 'homework'))) {
     throw new Error('This teacher cannot upload homework or access learning resources')
   }
   if (!permission || !Array.isArray(teacher.permissions) || !teacher.permissions.includes(permission)) {
@@ -31,9 +31,9 @@ const assertTeacherClassMaterialAccess = (teacher, { subjectId, tier, examBoard,
     throw new Error('This teacher is not assigned to the selected class tier')
   }
   const assignedBoard = normalize(teacher.classBoards?.[subjectId])
-  if ((isFawwazTeacher(teacher) || assignedBoard) && (!assignedBoard || assignedBoard !== normalize(examBoard))) {
+  if ((canManageClassMaterials(teacher) || assignedBoard) && (!assignedBoard || assignedBoard !== normalize(examBoard))) {
     throw new Error('This teacher is not assigned to the selected exam board')
   }
 }
 
-module.exports = { assertTeacherClassMaterialAccess, isFawwazTeacher }
+module.exports = { assertTeacherClassMaterialAccess, canManageClassMaterials }

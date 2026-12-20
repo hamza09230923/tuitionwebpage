@@ -15,13 +15,13 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
     }
 
-    function isScopedTeacher() {
-      return isTeacher() && request.auth.token.email in
-        ['fawwaz@myschola.co.uk', 'jafren@myschola.co.uk', 'lionel@myschola.co.uk'];
+    function ownsUpload() {
+      return isTeacher() && resource.data.createdBy == request.auth.uid;
     }
 
-    function isFawwazTeacher() {
-      return isTeacher() && request.auth.token.email in ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'];
+    function canManageClassMaterials() {
+      return isTeacher() && (teacherProfile().get('classTutor', false) ||
+        request.auth.token.email in ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk']);
     }
 
     function teacherProfile() {
@@ -38,15 +38,8 @@ service cloud.firestore {
 
     function isAssignedTeacherMaterial(material) {
       return isAssignedTeacherClass(material.subjectId, material.tier) &&
-        (!isFawwazTeacher() ||
+        (!(material.subjectId in teacherProfile().get('classBoards', {})) ||
           teacherProfile().classBoards[material.subjectId] == material.examBoard);
-    }
-
-    // A tutor may only see a student where an admin has created this
-    // membership document: teachers/{tutorId}/students/{studentId}.
-    function isAssignedTutor(studentId) {
-      return isTeacher() &&
-        exists(/databases/$(database)/documents/teachers/$(request.auth.uid)/students/$(studentId));
     }
 
     // A class document contains tutorIds and studentIds arrays.  Keeping the
@@ -94,12 +87,12 @@ service cloud.firestore {
     }
 
     match /teachers/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
       allow write: if isAdmin();
     }
 
     match /students/{uid} {
-      allow read: if isOwnStudent(uid) || isAdmin() || (isAssignedTutor(uid) && !isScopedTeacher());
+      allow read: if isOwnStudent(uid) || isAdmin();
       allow write: if isAdmin();
     }
 
@@ -107,11 +100,11 @@ service cloud.firestore {
     // access the classes in which their UID appears in tutorIds.
     match /classes/{classId} {
       allow read: if isAdmin() || isClassStudent(classId) ||
-        (isClassTutor(classId) && (!isScopedTeacher() || isFawwazTeacher()));
+        isClassTutor(classId);
       allow create, update, delete: if isAdmin();
 
       match /students/{studentId} {
-        allow read: if (isClassTutor(classId) && !isScopedTeacher()) ||
+        allow read: if isAdmin() ||
           (signedIn() && request.auth.uid == studentId && isClassStudent(classId));
         allow write: if isAdmin();
       }
@@ -156,41 +149,31 @@ service cloud.firestore {
         (isAssignedTeacherMaterial(resource.data) &&
           (!('recordingsVisibleAfter' in teacherProfile()) ||
             resource.data.date >= teacherProfile().recordingsVisibleAfter)) || (
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
+        isEnrolledIn(resource.data.subjectId)
       );
       allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentRecordings/{recordingId} {
-      allow read: if isAdmin() ||
-        (isAssignedTeacherClass(resource.data.subjectId, resource.data.tier) && !isScopedTeacher()) || (
+      allow read: if isAdmin() || (
         signedIn() &&
         resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
+        isEnrolledIn(resource.data.subjectId)
       );
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     match /homeworks/{homeworkId} {
       allow read: if isAdmin() ||
-        ((!isScopedTeacher() || isFawwazTeacher()) && isAssignedTeacherMaterial(resource.data)) ||
+        (canManageClassMaterials() && isAssignedTeacherMaterial(resource.data)) ||
         isEnrolledIn(resource.data.subjectId);
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentHomeworks/{homeworkId} {
-      allow read: if isAdmin() ||
-        (isAssignedTeacherClass(resource.data.subjectId, resource.data.tier) && !isScopedTeacher()) || (
+      allow read: if isAdmin() || (
         signedIn() &&
         resource.data.studentId == request.auth.uid &&
         isEnrolledIn(resource.data.subjectId)
@@ -201,7 +184,7 @@ service cloud.firestore {
 
     match /resources/{resourceId} {
       allow read: if isAdmin() ||
-        (isFawwazTeacher() && isAssignedTeacherMaterial(resource.data)) || (
+        (canManageClassMaterials() && isAssignedTeacherMaterial(resource.data)) || (
         isEnrolledIn(resource.data.subjectId) &&
         (
           !('approvalStatus' in resource.data) ||
@@ -209,7 +192,7 @@ service cloud.firestore {
         )
       );
       allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentResources/{resourceId} {

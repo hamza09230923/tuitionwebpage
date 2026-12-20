@@ -32,7 +32,8 @@ const callFunction = async (path, payload) => {
 
   if (!response.ok) {
     const text = await response.text()
-    throw new Error(text || `Request failed (${response.status})`)
+    const message = text.startsWith('{') ? JSON.parse(text).error : text
+    throw new Error(message || `Request failed (${response.status})`)
   }
 
   return response.json()
@@ -61,6 +62,8 @@ const callPublicFunction = async (path, payload) => {
 
 export const createR2AdminUpload = (payload) =>
   callFunction('createR2AdminUpload', payload)
+
+export const manageSchool = (payload) => callFunction('manageSchool', payload)
 
 export const getTeacherClassRoster = (payload) =>
   callFunction('getTeacherClassRoster', payload)

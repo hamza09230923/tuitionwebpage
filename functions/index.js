@@ -1,3 +1,4 @@
+const { manageSchool, rosterEntry } = require('./school')
 const admin = require('firebase-admin')
 const functions = require('firebase-functions')
 const crypto = require('crypto')
@@ -5,7 +6,7 @@ const { google } = require('googleapis')
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY || '')
 const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3')
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner')
-const { assertTeacherClassMaterialAccess, isFawwazTeacher } = require('./teacher-material-access')
+const { assertTeacherClassMaterialAccess, canManageClassMaterials } = require('./teacher-material-access')
 const { assertR2FileType, resolveR2ContentType } = require('./material-file-types')
 
 admin.initializeApp()
@@ -88,21 +89,23 @@ const getTeacherProfile = async (uid) => {
   return snapshot.exists ? (snapshot.data() || {}) : null
 }
 
-const getTeacherTier = (teacher, subjectId) => {
-  const tiers = teacher?.classTiers || teacher?.allowedTiers || {}
-  return String(tiers[subjectId] || '').trim().toLowerCase()
-}
-
-const isScopedTeacherProfile = (teacher) => (
-  ['fawwaz@myschola.co.uk', 'jafren@myschola.co.uk', 'lionel@myschola.co.uk']
-    .includes(String(teacher?.email || '').trim().toLowerCase())
-)
-
-const getMaterialTier = (subjectId, tier) => (
-  String(subjectId || '').startsWith('english_') && !tier
-    ? 'all-levels'
-    : String(tier || '').trim().toLowerCase()
-)
+exports.manageSchool = runtimeFunctions.https.onRequest(async (req, res) => {
+  if (handleOptions(req, res)) return
+  applyCors(req, res)
+  if (req.method !== 'POST') return jsonError(res, 405, 'Method not allowed')
+  try {
+    const decoded = await getAuthToken(req)
+    if (await getUserRole(decoded.uid) !== 'admin') return jsonError(res, 403, 'Admin access required')
+  } catch {
+    return jsonError(res, 401, 'Sign in again')
+  }
+  try {
+    const uid = await manageSchool(getDb(), admin.auth(), req.body || {})
+    res.status(200).json({ ok: true, uid })
+  } catch (error) {
+    jsonError(res, 400, error.message || 'Unable to save changes')
+  }
+})
 
 const assertTeacherMaterialAccess = async ({ uid, ...material }) => {
   const teacher = await getTeacherProfile(uid)
@@ -128,7 +131,6 @@ exports.getTeacherClassRoster = runtimeFunctions.https.onRequest(async (req, res
     if (role !== 'teacher') return jsonError(res, 403, 'Not authorized')
 
     const teacher = await getTeacherProfile(decoded.uid)
-    if (!isScopedTeacherProfile(teacher)) return jsonError(res, 403, 'Not authorized')
 
     const { subjectId } = req.body || {}
     const subjects = Array.isArray(teacher.subjects) ? teacher.subjects : []
@@ -136,26 +138,12 @@ exports.getTeacherClassRoster = runtimeFunctions.https.onRequest(async (req, res
       return jsonError(res, 403, 'This teacher is not assigned to the selected class')
     }
 
-    const tier = getTeacherTier(teacher, subjectId)
-    if (!['foundation', 'all-levels'].includes(tier)) {
-      return jsonError(res, 403, 'This teacher account can only access assigned class rosters')
-    }
-
-    const expectedBoard = String(teacher.classBoards?.[subjectId] || '').trim().toLowerCase()
     const studentsSnapshot = await getDb().collection('students')
       .where('subjects', 'array-contains', subjectId)
       .get()
     const students = studentsSnapshot.docs
-      .flatMap((studentDoc) => {
-        const student = studentDoc.data() || {}
-        const setting = student.subjectSettings?.[subjectId] || {}
-        if (getMaterialTier(subjectId, setting.tier) !== tier) return []
-        if (expectedBoard && String(setting.examBoard || '').trim().toLowerCase() !== expectedBoard) return []
-        return [{
-          id: studentDoc.id,
-          name: String(student.name || student.displayName || student.studentName || 'Student').trim()
-        }]
-      })
+      .map(doc => rosterEntry(doc.id, doc.data(), subjectId, teacher))
+      .filter(Boolean)
       .sort((a, b) => a.name.localeCompare(b.name))
 
     res.status(200).json({ students })
@@ -952,12 +940,11 @@ exports.getR2DownloadUrl = runtimeFunctions.https.onRequest(async (req, res) => 
     if (role === 'teacher') {
       const teacher = await getTeacherProfile(decoded.uid)
       if (
-        ['studentRecordings', 'studentHomeworks', 'studentResources'].includes(collection) &&
-        isScopedTeacherProfile(teacher)
+        ['studentRecordings', 'studentHomeworks', 'studentResources'].includes(collection)
       ) {
         return jsonError(res, 403, 'This teacher account cannot access student-specific materials')
       }
-      if (materialType === 'homework' && isScopedTeacherProfile(teacher) && !isFawwazTeacher(teacher)) {
+      if (materialType === 'homework' && !canManageClassMaterials(teacher)) {
         return jsonError(res, 403, 'This teacher account cannot access homework')
       }
       if (!materialType) return jsonError(res, 403, 'Teachers cannot access this material type')
@@ -971,6 +958,7 @@ exports.getR2DownloadUrl = runtimeFunctions.https.onRequest(async (req, res) => 
         action: 'view'
       })
     } else if (role !== 'admin') {
+      if (material.approvalStatus === 'rejected') return jsonError(res, 403, 'Recording unavailable')
       const studentSnapshot = await getDb().doc(`students/${decoded.uid}`).get()
       if (!studentSnapshot.exists) return jsonError(res, 403, 'Not authorized')
       const student = studentSnapshot.data() || {}
@@ -1287,7 +1275,6 @@ exports.createRecording = runtimeFunctions.https.onRequest(async (req, res) => {
       if (r2Route) assertStudentAcademicRoute(targetStudent, subjectId, r2Route)
     }
 
-    const approvalStatus = role === 'admin' || isFawwazTeacher(await getTeacherProfile(decoded.uid)) ? 'approved' : 'pending'
     const collectionName = recordingVisibility === 'student' ? 'studentRecordings' : 'recordings'
     const docRef = await getDb().collection(collectionName).add({
       subjectId,
@@ -1303,20 +1290,17 @@ exports.createRecording = runtimeFunctions.https.onRequest(async (req, res) => {
       studentEmail: recordingVisibility === 'student'
         ? studentEmail || targetStudent.email || null
         : null,
-      approvalStatus,
       date: admin.firestore.FieldValue.serverTimestamp(),
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       createdBy: decoded.uid,
       createdByRole: role,
       storageProvider: 'r2',
-      r2Key,
-      approvedAt: approvalStatus === 'approved' ? admin.firestore.FieldValue.serverTimestamp() : null
+      r2Key
     })
 
     res.status(200).json({
       id: docRef.id,
       collection: collectionName,
-      approvalStatus,
       videoUrl: null
     })
   } catch (err) {

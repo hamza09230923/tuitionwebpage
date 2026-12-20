@@ -24,7 +24,7 @@ import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firesto
 import { getStudentSubjectIds, isTutorialStudent } from '../utils/studentAccess'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
-import { resolveStudentZoomLink } from '../utils/classGroups'
+import { getClassTime, resolveStudentZoomLink } from '../utils/classGroups'
 import { getAqaTopicTracker } from '../utils/resourceTopics'
 
 // Function to get subject icon based on subject name
@@ -206,7 +206,6 @@ const isItemHiddenForStudent = (item, studentData, idFieldName, titleFieldName) 
     : false
 }
 
-const isApprovedItem = (item) => !('approvalStatus' in item) || item.approvalStatus === 'approved'
 
 const getSoonestAssignment = (assignments) => (
   assignments
@@ -322,7 +321,7 @@ const loadDashboardOverview = async (uid, studentData, subjectIds) => {
       }))
     ].filter((recording) => (
       matchesStudentMaterialRoute(recording, studentData) &&
-      isApprovedItem(recording) &&
+      recording.approvalStatus !== 'rejected' &&
       !isItemHiddenForStudent(
         recording,
         studentData,
@@ -631,6 +630,7 @@ function StudentDashboard() {
     const sourceLabel = options.sourceLabel || null
     const SubjectIcon = getSubjectIcon(displayName)
     const subjectColor = getSubjectColor(displayName)
+    const timetable = getClassTime(subject, student?.subjectSettings?.[subject.id])
     const tracker = getAqaTopicTracker({ ...subject, name: displayName }, student?.subjectSettings?.[subject.id]?.examBoard || '')
 
     return (
@@ -647,6 +647,7 @@ function StudentDashboard() {
             <h3 className="text-xl font-semibold text-gray-900">
               {displayName}
             </h3>
+            {timetable && <p className="text-sm font-medium text-indigo-700">{timetable}</p>}
             {sourceLabel && sourceLabel !== displayName && (
               <p className="text-sm text-gray-500">
                 Uses content from {sourceLabel}
