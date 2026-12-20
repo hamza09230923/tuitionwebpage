@@ -1,8 +1,8 @@
+import { getClassMaterials } from '../api/functionsClient'
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Video, Play, BookOpen } from 'lucide-react'
 import { auth, db } from '../firebase'
-import { collection, query, where, getDocs, orderBy } from 'firebase/firestore'
 import { getAuthorizedStudentSubject, isTutorialStudent } from '../utils/studentAccess'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { getCanonicalSubjectName } from '../utils/subjectMetadata'
@@ -122,50 +122,9 @@ function Recordings() {
           return
         }
 
-        let recordingsSnapshot
-        try {
-          recordingsSnapshot = await getDocs(query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', subjectId),
-            orderBy('date', 'desc')
-          ))
-        } catch (err) {
-          console.warn('Ordered recordings query failed, using subject filter only:', err)
-          recordingsSnapshot = await getDocs(query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', subjectId)
-          ))
-        }
-
-        const subjectRecordingsData = recordingsSnapshot.docs
-          .map(doc => ({
-            id: doc.id,
-            sourceCollection: 'recordings',
-            visibility: 'subject',
-            ...doc.data()
-          }))
-
-        let studentRecordingsData = []
-        try {
-          const studentRecordingsQuery = query(
-            collection(db, 'studentRecordings'),
-            where('subjectId', '==', subjectId),
-            where('studentId', '==', user.uid)
-          )
-          const studentRecordingsSnapshot = await getDocs(studentRecordingsQuery)
-          studentRecordingsData = studentRecordingsSnapshot.docs
-            .map(doc => ({
-              id: doc.id,
-              sourceCollection: 'studentRecordings',
-              visibility: 'student',
-              ...doc.data()
-            }))
-        } catch (err) {
-          console.warn('Student-specific recordings could not be loaded:', err)
-        }
-
-        const recordingsData = [...subjectRecordingsData, ...studentRecordingsData]
-          .filter(recording => recording.approvalStatus !== 'rejected')
+        const { recording: available } = await getClassMaterials(subjectId, 'recording')
+        const recordingsData = available
+          .filter(recording => recording.approvalStatus === 'approved')
           .sort((a, b) => {
             const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
             const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))

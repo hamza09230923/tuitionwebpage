@@ -1,3 +1,4 @@
+import { teacherCourse as teacherRoute, courseFromKey, groupLabel, yearMatches } from '../../functions/course.mjs'
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft, Atom, BookOpen, Calculator, CalendarDays, Check, ChevronRight, Clock3,
@@ -14,11 +15,10 @@ const field = 'mt-1.5 ' + control
 const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50'
 const secondary = 'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700'
 const label = person => person.name || person.displayName || person.studentName || person.email || 'Unnamed'
-const teacherRoute = (t, id) => ({ tier: t.classTiers?.[id], examBoard: t.classBoards?.[id] })
 const assigned = (t, course) => t.subjects?.includes(course.subjectId) &&
   courseKey(teacherRoute(t, course.subjectId)) === courseKey(course)
 const courseId = c => c.subjectId + ':' + courseKey(c)
-const courseTitle = c => [c.name || c.subjectId, c.examBoard, c.tier || 'All levels'].join(' · ')
+const courseTitle = c => [c.name || c.subjectId, c.examBoard, c.tier || 'All levels', groupLabel(c.classGroup)].join(' · ')
 const tutorNames = (teachers, c) => teachers === null ? 'Tutor list unavailable'
   : teachers.filter(t => assigned(t, c)).map(label).join(', ') || 'No tutor assigned'
 
@@ -27,21 +27,13 @@ function listClasses(subjects, teachers, students) {
   for (const subject of subjects) {
     const id = subject.id
     const add = route => {
-      const key = courseKey(route)
-      const [board, level] = key.split('-')
-      if (!['aqa', 'edexcel'].includes(board) || !['higher', 'foundation', 'all'].includes(level)) return
-      const course = {
-        subjectId: id, name: getCanonicalSubjectName(subject),
-        tier: level === 'all' ? null : level === 'higher' ? 'Higher' : 'Foundation',
-        examBoard: board === 'aqa' ? 'AQA' : 'Edexcel',
-        timetable: getClassTime(subject, route)
-      }
+      const settings = courseFromKey(courseKey(route))
+      if (!settings) return
+      const course = { ...settings, subjectId: id, name: getCanonicalSubjectName(subject),
+        timetable: getClassTime(subject, settings) }
       classes.set(courseId(course), course)
     }
-    for (const key of Object.keys(subject.classTimes || {})) {
-      const [examBoard, tier] = key.split('-')
-      add({ examBoard, tier: tier === 'all' ? null : tier })
-    }
+    for (const key of Object.keys(subject.classTimes || {})) add(courseFromKey(key))
     teachers.filter(t => t.subjects?.includes(id)).forEach(t => add(teacherRoute(t, id)))
     students.filter(s => s.subjects?.includes(id)).forEach(s => add(s.subjectSettings?.[id]))
   }
@@ -72,9 +64,11 @@ function Enrolments({ draft, patch, classes, teachers }) {
       <h3 className="font-semibold">Classes and study details</h3>
       <button type="button" className={secondary} onClick={() => patch({ classes: [...draft.classes, {}] })}>+ Add subject</button>
     </div>
+    <p className="text-sm text-slate-600">Enter the school year above to include year-specific groups.</p>
     {classes.length === 0 && <p>Create a class in Classes first.</p>}
     {draft.classes.map((item, index) => {
-      const current = classes.find(c => courseId(c) === courseId(item))
+      const compatible = classes.filter(c => yearMatches(c.classGroup, draft.schoolYear))
+      const current = compatible.find(c => courseId(c) === courseId(item))
       return <div key={index} className="space-y-3 rounded-lg border border-indigo-100 bg-indigo-50/50 p-4">
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1 text-sm font-medium">Class · one per subject
@@ -83,7 +77,7 @@ function Enrolments({ draft, patch, classes, teachers }) {
               if (next) update(index, { ...(item.subjectId !== next.subjectId ? { grade: '', texts: '', poems: '', notes: '' } : {}), ...next })
             }}>
               <option value="" disabled>{item.subjectId ? item.subjectId + ' · choose a class' : 'Choose a class'}</option>
-              {classes.map(c => <option key={courseId(c)} value={courseId(c)}
+              {compatible.map(c => <option key={courseId(c)} value={courseId(c)}
                 disabled={draft.classes.some((other, i) => i !== index && other.subjectId === c.subjectId)}>{courseTitle(c)}</option>)}
             </select>
           </label>
@@ -104,6 +98,8 @@ function Enrolments({ draft, patch, classes, teachers }) {
 }
 
 function ClassFields({ draft, patch, subjects, teachers }) {
+  const setGroup = (year, name) => patch({ groupYear: year, groupName: name,
+    classGroup: year ? 'y' + year + '-' + name.toLowerCase() : '', tutorIds: [] })
   return <>
     <div className="grid gap-3 sm:grid-cols-3">
       <label>Subject
@@ -127,6 +123,19 @@ function ClassFields({ draft, patch, subjects, teachers }) {
         </select>
       </label>}
     </div>
+    {draft.editing ? <p className="font-medium">{groupLabel(draft.classGroup)}</p> :
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>Year group
+          <select className={field} value={draft.groupYear || ''} onChange={e => setGroup(e.target.value, draft.groupName || 'A')}>
+            <option value="">Mixed years</option>
+            {Array.from({ length: 13 }, (_, i) => i + 1).map(year => <option key={year} value={year}>Year {year}</option>)}
+          </select>
+        </label>
+        {draft.groupYear && <label>Group
+          <input className={field} required maxLength={12} pattern="[A-Za-z0-9]+" placeholder="A"
+            value={draft.groupName} onChange={e => setGroup(draft.groupYear, e.target.value)} />
+        </label>}
+      </div>}
     <Input title="Weekly timetable (UK time)" placeholder="Mondays 17:00–18:00, Thursdays 18:00–19:00"
       maxLength={250} value={draft.timetable} change={timetable => patch({ timetable })} />
     <fieldset>
@@ -179,7 +188,9 @@ function TutorSubjects({ draft, patch, subjects, classes }) {
         {draft.classes.length} selected
       </span>
     </div>
-    <p className="mb-4 mt-1 text-sm text-slate-600">Select at least one subject. Choose the exam board and tier for each class.</p>
+    <p className="mb-4 mt-1 text-sm text-slate-600">
+      {draft.uid ? 'Untick a subject to remove access to that class.' : 'Select at least one subject.'} Choose the exam board, tier and group for each class.
+    </p>
     {!subjects.length && <p role="alert">No subjects are available. Add subjects before creating a tutor.</p>}
     <div className="grid items-start gap-3 md:grid-cols-2">
       {subjects.map(subject => {
@@ -194,7 +205,7 @@ function TutorSubjects({ draft, patch, subjects, classes }) {
           const single = options.length === 1 ? options[0] : null
           patch({ classes: [...draft.classes, {
             subjectId: id, examBoard: single?.examBoard || (id.startsWith('maths') ? 'Edexcel' : 'AQA'),
-            tier: english ? null : (single?.tier || '')
+            classGroup: single?.classGroup || '', tier: english ? null : (single?.tier || '')
           }] })
         }
         return <div key={id} className={`rounded-2xl border transition ${selected ? 'border-blue-500 bg-blue-50/60 ring-1 ring-blue-500' : 'border-slate-200 hover:border-blue-300'}`}>
@@ -206,18 +217,26 @@ function TutorSubjects({ draft, patch, subjects, classes }) {
           {selected && <div className="px-3.5 pb-4">
             <div className="grid grid-cols-2 gap-2 text-sm font-medium text-slate-700">
               <label>Exam board
-                <select aria-label={name + ' exam board'} className={field} value={selected.examBoard}
-                  onChange={e => update(id, { examBoard: e.target.value })}>
+                <select aria-label={name + ' exam board'} required className={field} value={selected.examBoard}
+                  onChange={e => update(id, { examBoard: e.target.value, classGroup: '' })}>
+                  <option value="" disabled>Choose board</option>
                   <option>AQA</option><option>Edexcel</option>
                 </select>
               </label>
               {english ? <div>Tier<p className="mt-1.5 py-2.5">All levels</p></div> : <label>Tier
                 <select aria-label={name + ' tier'} required className={field} value={selected.tier}
-                  onChange={e => update(id, { tier: e.target.value })}>
+                  onChange={e => update(id, { tier: e.target.value, classGroup: '' })}>
                   <option value="" disabled>Choose tier</option><option>Foundation</option><option>Higher</option>
                 </select>
               </label>}
             </div>
+            <label className="mt-3 block text-sm font-medium">Class group
+              <select className={field} value={selected.classGroup || ''} onChange={e => update(id, { classGroup: e.target.value })}>
+                <option value="">Mixed years</option>
+                {options.filter(c => c.classGroup && c.examBoard === selected.examBoard && c.tier === selected.tier)
+                  .map(c => <option key={c.classGroup} value={c.classGroup}>{groupLabel(c.classGroup)}</option>)}
+              </select>
+            </label>
             {(english || selected.tier) && <p className="mt-3 flex items-center gap-2 text-xs font-medium text-blue-800">
               <CalendarDays size={15} />{current ? current.timetable || 'Existing class · time to be set' : 'New class · set the time later in Classes'}
             </p>}
@@ -235,7 +254,7 @@ function ClassCard({ course, teachers, count, edit }) {
       <SubjectMark id={course.subjectId} />
       <div>
         <h3 className="font-bold text-slate-900">{course.name}</h3>
-        <p className="text-sm text-slate-600">{course.examBoard} · {course.tier || 'All levels'}</p>
+        <p className="text-sm text-slate-600">{course.examBoard} · {course.tier || 'All levels'} · {groupLabel(course.classGroup)}</p>
       </div>
     </div>
     <div className="my-4 flex-1 space-y-2 text-sm text-slate-700">
@@ -269,14 +288,14 @@ function PersonRow({ person, isTutor, subjectName, readOnly, edit }) {
         const route = isTutor ? teacherRoute(person, id) : person.subjectSettings?.[id]
         const tier = route?.tier === 'all-levels' ? '' : route?.tier
         return <span key={id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white py-0.5 pl-0.5 pr-2 text-xs font-medium text-slate-700">
-          <SubjectMark id={id} compact />{[subjectName(id), isTutor && route?.examBoard, tier].filter(Boolean).join(' · ')}
+          <SubjectMark id={id} compact />{[subjectName(id), isTutor && route?.examBoard, tier, route?.classGroup && groupLabel(route.classGroup)].filter(Boolean).join(' · ')}
         </span>
       })}
     </div>
-    {!isTutor && <button className={secondary + ' col-start-2 row-start-1 justify-self-end md:col-start-3'}
+    <button className={secondary + ' col-start-2 row-start-1 justify-self-end md:col-start-3'}
       onClick={() => edit(person)} aria-label={(readOnly ? 'View ' : 'Edit ') + label(person)}>
       {readOnly ? 'View' : 'Edit'}<ChevronRight size={14} />
-    </button>}
+    </button>
   </li>
 }
 
@@ -284,6 +303,7 @@ export default function SchoolAdmin() {
   const [data, setData] = useState({})
   const [tab, setTab] = useState('Students')
   const [query, setQuery] = useState('')
+  const [classFilter, setClassFilter] = useState('')
   const [subjectFilter, setSubjectFilter] = useState('')
   const [draft, setDraft] = useState(null)
   const [error, setError] = useState('')
@@ -324,11 +344,24 @@ export default function SchoolAdmin() {
   const subjectName = id => names.get(id) || id
   const matches = text => text.toLowerCase().includes(query.trim().toLowerCase())
   const rows = (tab === 'Classes' ? classes : tab === 'Tutors' ? teachers : students)
+    .filter(row => tab !== 'Students' || !classFilter || row.subjects?.some(id => {
+      const settings = row.subjectSettings?.[id]
+      return id + ':' + courseKey(settings) === classFilter && yearMatches(settings?.classGroup, row.schoolYear)
+    }))
     .filter(row => !subjectFilter || (tab === 'Classes' ? row.subjectId === subjectFilter : row.subjects?.includes(subjectFilter)))
     .filter(row => matches(tab === 'Classes' ? courseTitle(row) + ' ' + tutorNames(teachers, row)
       : [label(row), row.email, row.schoolYear, ...(row.subjects || []).map(subjectName)].join(' ')))
     .sort((a, b) => String(label(a)).localeCompare(String(label(b))))
   const newTutor = (name = '') => start({ action: 'createTutor', name, classes: [] })
+  const editTutor = tutor => start({
+    action: 'updateTutor', uid: tutor.id, name: label(tutor), email: tutor.email,
+    retainedSubjects: (tutor.subjects || []).filter(id => !names.has(id)),
+    classes: (tutor.subjects || []).filter(id => names.has(id)).map(subjectId => {
+      const route = teacherRoute(tutor, subjectId)
+      return { subjectId, ...route, examBoard: route.examBoard || '',
+        tier: subjectId.startsWith('english_') ? null : route.tier || '' }
+    })
+  })
   const editStudent = student => start({
     action: 'saveStudent', uid: student?.id, name: student ? label(student) : '',
     email: student?.email, schoolYear: student?.schoolYear,
@@ -339,10 +372,19 @@ export default function SchoolAdmin() {
 
   async function save(remove = false) {
     if (readOnly) return
-    const student = draft.action === 'saveStudent'
-    if (remove && !window.confirm(student
-      ? 'Delete ' + draft.name + ' permanently? This removes the login, profile, class memberships, personal materials and submissions.'
-      : 'Remove this class, timetable and tutor assignments?')) return
+    const tutor = draft.action === 'updateTutor'
+    if (remove) {
+      let message = 'Remove this class, timetable and tutor assignments?'
+      if (tutor) {
+        const account = teachers.find(person => person.id === draft.uid)
+        if (!account) return setError('This tutor account no longer exists.')
+        message = 'Permanently delete the tutor account for ' + label(account) + ' (' + (account.email || account.id) +
+          ')? This removes their login and teaching assignments. Classes, students and uploaded materials will be kept.'
+      }
+      if (draft.action === 'saveStudent') message = 'Delete ' + draft.name +
+        ' permanently? This removes the login, profile, class memberships, personal materials and submissions.'
+      if (!window.confirm(message)) return
+    }
     setSaving(true)
     setError('')
     try {
@@ -352,11 +394,13 @@ export default function SchoolAdmin() {
       if (draft.action === 'saveClass' && !draft.editing && classes.some(c => courseId(c) === courseId(draft))) {
         throw new Error('This class already exists. Open it from the class list to edit it.')
       }
-      await manageSchool(remove && student ? { action: 'deleteStudent', uid: draft.uid } : { ...draft, remove })
+      await manageSchool(remove && draft.uid
+        ? { action: tutor ? 'deleteTutor' : 'deleteStudent', uid: draft.uid }
+        : { ...draft, remove })
       setDraft(null)
       setQuery('')
-      setSubjectFilter('')
-      setNotice(remove ? 'Removed successfully.' : draft.action === 'createTutor'
+      setSubjectFilter(''); setClassFilter('')
+      setNotice(remove ? (tutor ? 'Tutor account deleted.' : 'Removed successfully.') : draft.action === 'createTutor'
         ? draft.name + ' can now teach ' + draft.classes.map(c => subjectName(c.subjectId)).join(', ') + '.'
         : 'Changes saved.')
     } catch (err) {
@@ -372,6 +416,7 @@ export default function SchoolAdmin() {
   const totals = new Map()
   for (const student of students) {
     for (const id of student.subjects || []) {
+      if (!yearMatches(student.subjectSettings?.[id]?.classGroup, student.schoolYear)) continue
       const key = id + ':' + courseKey(student.subjectSettings?.[id])
       totals.set(key, (totals.get(key) || 0) + 1)
     }
@@ -396,7 +441,7 @@ export default function SchoolAdmin() {
         const active = tab === name
         return <button key={name} disabled={saving || counts[name] == null} aria-pressed={active}
           className={`flex flex-wrap items-center justify-center gap-1.5 border-b-[3px] px-1 py-4 text-sm font-semibold transition sm:gap-3 sm:text-base ${active ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-transparent text-slate-600 hover:bg-slate-50 disabled:opacity-50'}`}
-          onClick={() => { start(null); setTab(name); setQuery(''); setSubjectFilter('') }}>
+          onClick={() => { start(null); setTab(name); setQuery(''); setSubjectFilter(''); setClassFilter('') }}>
           <Icon size={20} className="hidden sm:block" />{name}
           <span className={`rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>{counts[name] ?? '–'}</span>
         </button>
@@ -430,7 +475,7 @@ export default function SchoolAdmin() {
           </button>
           <button type="button" className={secondary} disabled={saving} onClick={() => start(null)}>Cancel</button>
           {editing && <button type="button" disabled={saving} onClick={() => save(true)}
-            className="ml-auto py-2 text-sm font-semibold text-red-700">{draft.uid ? 'Delete student account' : 'Remove class'}</button>}
+            className="ml-auto py-2 text-sm font-semibold text-red-700">{draft.uid ? 'Delete ' + title + ' account' : 'Remove class'}</button>}
         </div>}
       </form> : <>
         <div className="flex flex-wrap items-center gap-3">
@@ -440,22 +485,28 @@ export default function SchoolAdmin() {
               className={control + ' pl-10'} value={query} onChange={e => setQuery(e.target.value)} />
           </label>
           <select aria-label="Filter by subject" className={control + ' flex-1 sm:max-w-52'}
-            value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}>
+            value={subjectFilter} onChange={e => { setSubjectFilter(e.target.value); setClassFilter('') }}>
             <option value="">All subjects</option>
             {available.map(s => <option key={s.id} value={s.id}>{subjectName(s.id)}</option>)}
           </select>
+          {tab === 'Students' && <select aria-label="Filter by class" className={control + ' sm:max-w-xs'}
+            value={classFilter} onChange={e => setClassFilter(e.target.value)}>
+            <option value="">All classes</option>
+            {classes.filter(c => !subjectFilter || c.subjectId === subjectFilter)
+              .map(c => <option key={courseId(c)} value={courseId(c)}>{courseTitle(c)}</option>)}
+          </select>}
           {!readOnly && <button className={primary} onClick={adding[tab]}><Plus size={17} />Add {title}</button>}
         </div>
         {tab === 'Tutors' && <div className="flex flex-wrap gap-2 empty:hidden">
           {['Hamza', 'Isam'].filter(name => !teachers.some(t => label(t).split(' ')[0].toLowerCase() === name.toLowerCase())).map(name =>
             <button key={name} className={secondary} onClick={() => newTutor(name)}>Set up {name}’s account</button>)}
         </div>}
-        {tab === 'Tutors' && <p className="text-sm text-slate-600">To change an existing tutor’s subjects, edit their assignments in Classes.</p>}
+        {tab === 'Tutors' && <p className="text-sm text-slate-600">Choose Edit to change a tutor’s details, manage classes or delete their account.</p>}
         {!rows.length ? <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-10 text-center">
           <Search className="mx-auto mb-2 text-slate-400" size={26} />
-          <p className="font-semibold">{query || subjectFilter ? 'No matching ' + tab.toLowerCase() : 'No ' + tab.toLowerCase() + ' yet'}</p>
-          {(query || subjectFilter) && <button className="mt-2 text-sm font-semibold text-blue-700"
-            onClick={() => { setQuery(''); setSubjectFilter('') }}>Clear filters</button>}
+          <p className="font-semibold">{query || subjectFilter || classFilter ? 'No matching ' + tab.toLowerCase() : 'No ' + tab.toLowerCase() + ' yet'}</p>
+          {(query || subjectFilter || classFilter) && <button className="mt-2 text-sm font-semibold text-blue-700"
+            onClick={() => { setQuery(''); setSubjectFilter(''); setClassFilter('') }}>Clear filters</button>}
         </div> : tab === 'Classes' ? <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {rows.map(c => <ClassCard key={courseId(c)} course={c} teachers={teachers} count={totals.get(courseId(c)) || 0} edit={editClass} />)}
         </ul> : <div className="overflow-hidden rounded-2xl border border-slate-200">
@@ -464,7 +515,7 @@ export default function SchoolAdmin() {
           </div>
           <ul className="divide-y divide-slate-100">
             {rows.map(row => <PersonRow key={row.id} person={row} isTutor={tab === 'Tutors'} subjectName={subjectName}
-              readOnly={readOnly} edit={editStudent} />)}
+              readOnly={readOnly} edit={tab === 'Tutors' ? editTutor : editStudent} />)}
           </ul>
         </div>}
       </>}

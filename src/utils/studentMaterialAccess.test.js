@@ -66,3 +66,17 @@ test('unrestricted older materials remain shared', () => {
   assert.equal(matchesStudentMaterialRoute({ subjectId }, {}), true)
   assert.equal(matchesStudentMaterialRoute({ subjectId, tier: 'all-levels' }, studentOnRoute('Higher')), true)
 })
+
+test('directory and timetables keep boards and named classes separate', async () => {
+  const { buildClassGroupRecords, getClassTime } = await import('./classGroups.js')
+  const subject = { id: subjectId, name: 'Maths', classTimes: { 'aqa-higher:y10-b': 'Tuesday' } }
+  const students = [['AQA', 'y10-a'], ['AQA', 'y10-b'], ['Edexcel', 'y10-a']].map(([examBoard, classGroup], id) => ({
+    id: String(id), schoolYear: 'Year 10', subjects: [subjectId],
+    subjectSettings: { [subjectId]: { examBoard, tier: 'Higher', classGroup } }
+  }))
+  const groups = buildClassGroupRecords(students, [subject])
+  assert.equal(groups.length, 3)
+  assert.equal(getClassTime(subject, students[1].subjectSettings[subjectId]), 'Tuesday')
+  assert.equal(getClassTime(subject, students[0].subjectSettings[subjectId]), '')
+  assert.equal(matchesStudentMaterialRoute({ subjectId, ...students[0].subjectSettings[subjectId] }, students[1]), false)
+})

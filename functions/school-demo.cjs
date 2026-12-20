@@ -44,7 +44,7 @@ async function serve() {
   const express = require('express')
   const api = express()
   api.use(express.json())
-  for (const endpoint of ['manageSchool', 'getTeacherClassRoster']) {
+  for (const endpoint of ['manageSchool', 'getTeacherClassRoster', 'getClassMaterials']) {
     api.post('/' + endpoint, handlers[endpoint])
   }
   api.use((req, res) => res.status(404).json({ error: 'This feature is unavailable in the local school demo.' }))

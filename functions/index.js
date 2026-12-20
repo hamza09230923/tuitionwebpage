@@ -1,3 +1,5 @@
+const { classGroup, courseKey, yearMatches } = require('./course.mjs')
+const { listMaterials, mayReadMaterial } = require('./material-access')
 const { manageSchool, rosterEntry } = require('./school')
 const admin = require('firebase-admin')
 const functions = require('firebase-functions')
@@ -93,14 +95,16 @@ exports.manageSchool = runtimeFunctions.https.onRequest(async (req, res) => {
   if (handleOptions(req, res)) return
   applyCors(req, res)
   if (req.method !== 'POST') return jsonError(res, 405, 'Method not allowed')
+  let actor
   try {
     const decoded = await getAuthToken(req)
     if (await getUserRole(decoded.uid) !== 'admin') return jsonError(res, 403, 'Admin access required')
+    actor = decoded.uid
   } catch {
     return jsonError(res, 401, 'Sign in again')
   }
   try {
-    const uid = await manageSchool(getDb(), admin.auth(), req.body || {})
+    const uid = await manageSchool(getDb(), admin.auth(), req.body || {}, actor)
     res.status(200).json({ ok: true, uid })
   } catch (error) {
     jsonError(res, 400, error.message || 'Unable to save changes')
@@ -160,22 +164,62 @@ exports.getTeacherVisibleHomeworks = runtimeFunctions.https.onRequest(async (req
   return jsonError(res, 403, 'Not authorized')
 })
 
-const assertTeacherUploadKey = ({ r2Key, subjectId, examBoard, tier, materialType }) => {
+async function materialViewer(uid, role) {
+  const teacher = role === 'teacher'
+  const doc = await getDb().collection(teacher ? 'teachers' : 'students').doc(uid).get()
+  return { uid, teacher, profile: doc.data() }
+}
+
+exports.getClassMaterials = runtimeFunctions.https.onRequest(async (req, res) => {
+  if (handleOptions(req, res)) return
+  applyCors(req, res)
+  if (req.method !== 'POST') return jsonError(res, 405, 'Method not allowed')
+  try {
+    const { uid } = await getAuthToken(req)
+    const viewer = await materialViewer(uid, await getUserRole(uid))
+    const { subjectId, types } = req.body || {}
+    res.set('Cache-Control', 'private, no-store')
+    res.json(await listMaterials(getDb(), viewer, subjectId, types))
+  } catch (err) {
+    console.error('getClassMaterials:', err.message)
+    jsonError(res, 403, 'Unable to load materials for this class')
+  }
+})
+
+async function uploadGroup(uid, role, input) {
+  const group = classGroup(input.classGroup)
+  if (role === 'teacher') {
+    const teacher = await getTeacherProfile(uid)
+    if ((teacher.classGroups?.[input.subjectId] || '') !== group) throw new Error('Incorrect class group')
+  }
+  if (group) {
+    const subject = await getDb().collection('subjects').doc(input.subjectId).get()
+    if (!Object.hasOwn(subject.data()?.classTimes || {}, courseKey(input))) throw new Error('Unknown class')
+  }
+  return group
+}
+
+const uploadOwner = (uid, group) => crypto.createHash('sha256').update(JSON.stringify([uid, group])).digest('hex')
+
+const assertTeacherUploadKey = ({ uid, group, r2Key, subjectId, examBoard, tier, materialType }) => {
   if (!r2Key) return
   const route = resolveR2AcademicRoute({ subjectId, examBoard, tier })
   const prefix = [getR2Configuration().prefix, 'admin-materials', route.subject, route.board,
     route.tier, R2_UPLOAD_TYPES[materialType]].join('/') + '/'
   const file = typeof r2Key === 'string' && r2Key.startsWith(prefix) ? r2Key.slice(prefix.length) : ''
-  if (!file || file.includes('/') || file.includes('..')) {
+  if (!file.startsWith(uploadOwner(uid, group) + '-') || file.includes('/') || file.includes('..')) {
     throw new Error('The upload does not belong to the selected class and material type')
   }
 }
 
-const assertStudentAcademicRoute = (student, subjectId, route) => {
+const assertStudentAcademicRoute = (student, subjectId, route, group) => {
   const subjectIds = Array.isArray(student.subjects) ? student.subjects : []
   if (!subjectIds.includes(subjectId)) throw new Error('A selected student is not enrolled in this subject')
   const settings = student.subjectSettings && student.subjectSettings[subjectId]
   if (!settings) throw new Error('A selected student is missing subject tier settings')
+  if ((settings.classGroup || '') !== group || !yearMatches(group, student.schoolYear)) {
+    throw new Error('A selected student is enrolled in another class')
+  }
   const studentBoard = String(settings.examBoard || '').trim().toLowerCase()
   const studentTier = String(settings.tier || '').trim().toLowerCase()
   if (studentBoard !== route.board || (route.tiered && studentTier !== route.tier)) {
@@ -428,7 +472,7 @@ const getAuthToken = async (req) => {
   if (!match) {
     throw new Error('Missing auth token')
   }
-  return admin.auth().verifyIdToken(match[1])
+  return admin.auth().verifyIdToken(match[1], true)
 }
 
 const getUserRole = async (uid) => {
@@ -859,25 +903,11 @@ exports.createR2AdminUpload = runtimeFunctions.https.onRequest(async (req, res) 
 
     const db = getDb()
     const snapshots = await Promise.all(recipients.map((id) => db.doc(`students/${id}`).get()))
-    const missingRouteUpdates = []
-    snapshots.forEach((snapshot) => {
+    const group = await uploadGroup(decoded.uid, role, req.body)
+    for (const snapshot of snapshots) {
       if (!snapshot.exists) throw new Error('A selected student profile was not found')
-      const student = snapshot.data() || {}
-      const existingRoute = student.subjectSettings && student.subjectSettings[subjectId]
-      if (existingRoute) {
-        assertStudentAcademicRoute(student, subjectId, route)
-      } else {
-        missingRouteUpdates.push(
-          snapshot.ref.update({
-            [`subjectSettings.${subjectId}`]: {
-              examBoard: route.board.toUpperCase(),
-              tier: route.tiered ? `${route.tier.charAt(0).toUpperCase()}${route.tier.slice(1)}` : null
-            }
-          })
-        )
-      }
-    })
-    await Promise.all(missingRouteUpdates)
+      assertStudentAcademicRoute(snapshot.data(), subjectId, route, group)
+    }
 
     const folder = R2_UPLOAD_TYPES[String(uploadType).toLowerCase()]
     const r2 = getR2Configuration()
@@ -888,7 +918,7 @@ exports.createR2AdminUpload = runtimeFunctions.https.onRequest(async (req, res) 
       route.board,
       route.tier,
       folder,
-      `${crypto.randomUUID()}-${sanitizeSegment(fileName)}`
+      `${uploadOwner(decoded.uid, group)}-${crypto.randomUUID()}-${sanitizeSegment(fileName)}`
     ].join('/')
     const resolvedContentType = resolveR2ContentType(fileName, contentType)
     const uploadUrl = await getSignedUrl(
@@ -896,6 +926,7 @@ exports.createR2AdminUpload = runtimeFunctions.https.onRequest(async (req, res) 
       new PutObjectCommand({
         Bucket: r2.bucket,
         Key: r2Key,
+        ...(uploadType === 'recording' ? { IfNoneMatch: '*' } : {}),
         ContentType: resolvedContentType
       }),
       { expiresIn: 300 }
@@ -904,7 +935,7 @@ exports.createR2AdminUpload = runtimeFunctions.https.onRequest(async (req, res) 
     res.status(200).json({
       uploadUrl,
       method: 'PUT',
-      headers: { 'Content-Type': resolvedContentType },
+      headers: { 'Content-Type': resolvedContentType, ...(uploadType === 'recording' ? { 'If-None-Match': '*' } : {}) },
       r2Key,
       storageProvider: 'r2',
       expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString()
@@ -936,50 +967,10 @@ exports.getR2DownloadUrl = runtimeFunctions.https.onRequest(async (req, res) => 
     if (!material.r2Key) return jsonError(res, 400, 'Material is not stored in R2')
 
     const role = await getUserRole(decoded.uid)
-    const materialType = materialTypeForCollection(collection)
-    if (role === 'teacher') {
-      const teacher = await getTeacherProfile(decoded.uid)
-      if (
-        ['studentRecordings', 'studentHomeworks', 'studentResources'].includes(collection)
-      ) {
-        return jsonError(res, 403, 'This teacher account cannot access student-specific materials')
-      }
-      if (materialType === 'homework' && !canManageClassMaterials(teacher)) {
-        return jsonError(res, 403, 'This teacher account cannot access homework')
-      }
-      if (!materialType) return jsonError(res, 403, 'Teachers cannot access this material type')
-      await assertTeacherMaterialAccess({
-        uid: decoded.uid,
-        subjectId: material.subjectId,
-        tier: material.tier,
-        examBoard: material.examBoard,
-        materialType,
-        date: material.date,
-        action: 'view'
-      })
-    } else if (role !== 'admin') {
-      if (material.approvalStatus === 'rejected') return jsonError(res, 403, 'Recording unavailable')
-      const studentSnapshot = await getDb().doc(`students/${decoded.uid}`).get()
-      if (!studentSnapshot.exists) return jsonError(res, 403, 'Not authorized')
-      const student = studentSnapshot.data() || {}
-      const hiddenField = (collection === 'recordings' || collection === 'studentRecordings')
-        ? 'hiddenRecordingIds'
-        : (collection === 'homeworks' || collection === 'studentHomeworks')
-          ? 'hiddenHomeworkIds'
-          : null
-      if (hiddenField && Array.isArray(student[hiddenField]) && student[hiddenField].map(String).includes(String(documentId))) {
-        return jsonError(res, 403, 'This material is hidden for your account')
-      }
-      if (material.studentId && material.studentId !== decoded.uid) {
-        return jsonError(res, 403, 'Not authorized')
-      }
-      if (!material.studentId) {
-        const route = resolveR2AcademicRoute({
-          subjectId: material.subjectId,
-          examBoard: material.examBoard,
-          tier: material.tier
-        })
-        assertStudentAcademicRoute(student, material.subjectId, route)
+    if (role !== 'admin') {
+      const viewer = await materialViewer(decoded.uid, role)
+      if (!mayReadMaterial(viewer, materialTypeForCollection(collection), collection, documentId, material)) {
+        return jsonError(res, 403, 'This material is unavailable')
       }
     }
 
@@ -1236,6 +1227,7 @@ exports.createRecording = runtimeFunctions.https.onRequest(async (req, res) => {
     if (!r2Key) {
       return jsonError(res, 400, 'An R2 video upload is required')
     }
+    const group = await uploadGroup(decoded.uid, role, req.body)
     if (role === 'teacher') {
       if (visibility === 'student' || studentId) {
         return jsonError(res, 403, 'Teachers can only publish class-wide recordings')
@@ -1248,7 +1240,7 @@ exports.createRecording = runtimeFunctions.https.onRequest(async (req, res) => {
         materialType: 'recording',
         action: 'upload'
       })
-      assertTeacherUploadKey({ r2Key, subjectId, examBoard, tier, materialType: 'recording' })
+      assertTeacherUploadKey({ uid: decoded.uid, group, r2Key, subjectId, examBoard, tier, materialType: 'recording' })
     } else {
       assertAdminRole(role)
     }
@@ -1272,11 +1264,13 @@ exports.createRecording = runtimeFunctions.https.onRequest(async (req, res) => {
       if (!subjectIds.includes(subjectId)) {
         return jsonError(res, 400, 'Student is not enrolled in this subject')
       }
-      if (r2Route) assertStudentAcademicRoute(targetStudent, subjectId, r2Route)
+      if (r2Route) assertStudentAcademicRoute(targetStudent, subjectId, r2Route, group)
     }
 
     const collectionName = recordingVisibility === 'student' ? 'studentRecordings' : 'recordings'
     const docRef = await getDb().collection(collectionName).add({
+      classGroup: group,
+      approvalStatus: 'pending',
       subjectId,
       title,
       videoUrl: null,
@@ -1375,6 +1369,7 @@ exports.createHomework = runtimeFunctions.https.onRequest(async (req, res) => {
       return jsonError(res, 400, 'Select at least one student for student-specific homework')
     }
 
+    const group = await uploadGroup(decoded.uid, role, req.body)
     if (role === 'teacher') {
       if (requestedStudentIds.length > 0) {
         return jsonError(res, 403, 'Teachers can only publish class-wide homework')
@@ -1387,7 +1382,7 @@ exports.createHomework = runtimeFunctions.https.onRequest(async (req, res) => {
         materialType: 'homework',
         action: 'upload'
       })
-      assertTeacherUploadKey({ r2Key, subjectId, examBoard, tier, materialType: 'homework' })
+      assertTeacherUploadKey({ uid: decoded.uid, group, r2Key, subjectId, examBoard, tier, materialType: 'homework' })
     } else {
       assertAdminRole(role)
     }
@@ -1421,7 +1416,7 @@ exports.createHomework = runtimeFunctions.https.onRequest(async (req, res) => {
         if (!subjectIds.includes(subjectId)) {
           return jsonError(res, 400, 'A selected student is not enrolled in this subject')
         }
-        assertStudentAcademicRoute(targetStudent, subjectId, r2Route)
+        assertStudentAcademicRoute(targetStudent, subjectId, r2Route, group)
 
         targetStudents.set(targetStudentId, targetStudent)
       }
@@ -1442,6 +1437,7 @@ exports.createHomework = runtimeFunctions.https.onRequest(async (req, res) => {
     }
 
     const homeworkData = {
+      classGroup: group,
       subjectId,
       title,
       description: description || '',
@@ -1577,6 +1573,7 @@ exports.createResource = runtimeFunctions.https.onRequest(async (req, res) => {
       return jsonError(res, 400, 'Select at least one student for student-specific resources')
     }
 
+    const group = await uploadGroup(decoded.uid, role, req.body)
     if (role === 'teacher') {
       if (isStudentSpecificRequest || studentId || studentIds.length > 0) {
         return jsonError(res, 403, 'Teachers can only publish class-wide resources')
@@ -1584,7 +1581,7 @@ exports.createResource = runtimeFunctions.https.onRequest(async (req, res) => {
       await assertTeacherMaterialAccess({
         uid: decoded.uid, subjectId, tier, examBoard, materialType: 'resource', action: 'upload'
       })
-      assertTeacherUploadKey({ r2Key, subjectId, examBoard, tier, materialType: 'resource' })
+      assertTeacherUploadKey({ uid: decoded.uid, group, r2Key, subjectId, examBoard, tier, materialType: 'resource' })
     } else {
       assertAdminRole(role)
     }
@@ -1617,7 +1614,7 @@ exports.createResource = runtimeFunctions.https.onRequest(async (req, res) => {
         if (!subjectIds.includes(subjectId)) {
           return jsonError(res, 400, 'A selected student is not enrolled in this subject')
         }
-        assertStudentAcademicRoute(targetStudent, subjectId, r2Route)
+        assertStudentAcademicRoute(targetStudent, subjectId, r2Route, group)
 
         targetStudents.set(targetStudentId, targetStudent)
       }
@@ -1625,6 +1622,7 @@ exports.createResource = runtimeFunctions.https.onRequest(async (req, res) => {
 
     const approvalStatus = role === 'admin' || role === 'teacher' ? 'approved' : 'pending'
     const resourceData = {
+      classGroup: group,
       subjectId,
       title,
       description: description || '',

@@ -1,3 +1,5 @@
+import { getClassMaterials } from '../api/functionsClient'
+import { groupLabel } from '../../functions/course.mjs'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { 
@@ -262,40 +264,8 @@ const loadDashboardOverview = async (uid, studentData, subjectIds) => {
   )
 
   const overviewData = await Promise.all(subjectIds.map(async (subjectId) => {
-    const [
-      subjectHomeworksSnapshot,
-      studentHomeworksSnapshot,
-      subjectRecordingsSnapshot,
-      studentRecordingsSnapshot
-    ] = await Promise.all([
-      getDocs(query(collection(db, 'homeworks'), where('subjectId', '==', subjectId))).catch(() => ({ docs: [] })),
-      getDocs(query(
-        collection(db, 'studentHomeworks'),
-        where('subjectId', '==', subjectId),
-        where('studentId', '==', uid)
-      )).catch(() => ({ docs: [] })),
-      getDocs(query(collection(db, 'recordings'), where('subjectId', '==', subjectId))).catch(() => ({ docs: [] })),
-      getDocs(query(
-        collection(db, 'studentRecordings'),
-        where('subjectId', '==', subjectId),
-        where('studentId', '==', uid)
-      )).catch(() => ({ docs: [] }))
-    ])
-
-    const homeworks = [
-      ...subjectHomeworksSnapshot.docs.map((homeworkDoc) => ({
-        id: homeworkDoc.id,
-        sourceCollection: 'homeworks',
-        subjectId,
-        ...homeworkDoc.data()
-      })),
-      ...studentHomeworksSnapshot.docs.map((homeworkDoc) => ({
-        id: homeworkDoc.id,
-        sourceCollection: 'studentHomeworks',
-        subjectId,
-        ...homeworkDoc.data()
-      }))
-    ].filter((homework) => (
+    const materials = await getClassMaterials(subjectId, 'homework', 'recording')
+    const homeworks = materials.homework.filter((homework) => (
       matchesStudentMaterialRoute(homework, studentData) &&
       !submittedHomeworkIds.has(String(homework.id)) &&
       !isItemHiddenForStudent(
@@ -306,22 +276,9 @@ const loadDashboardOverview = async (uid, studentData, subjectIds) => {
       )
     ))
 
-    const recordings = [
-      ...subjectRecordingsSnapshot.docs.map((recordingDoc) => ({
-        id: recordingDoc.id,
-        sourceCollection: 'recordings',
-        subjectId,
-        ...recordingDoc.data()
-      })),
-      ...studentRecordingsSnapshot.docs.map((recordingDoc) => ({
-        id: recordingDoc.id,
-        sourceCollection: 'studentRecordings',
-        subjectId,
-        ...recordingDoc.data()
-      }))
-    ].filter((recording) => (
+    const recordings = materials.recording.filter((recording) => (
       matchesStudentMaterialRoute(recording, studentData) &&
-      recording.approvalStatus !== 'rejected' &&
+      recording.approvalStatus === 'approved' &&
       !isItemHiddenForStudent(
         recording,
         studentData,
@@ -466,12 +423,12 @@ function StudentDashboard() {
         setTutorialAccess(isTutorialStudent(studentData))
         setDebugInfo(null)
         const studentSubjectIds = getStudentSubjectIds(studentData)
-        const dashboardOverview = await loadDashboardOverview(user.uid, studentData, studentSubjectIds)
-        setOverview(dashboardOverview)
-
-        // Debug: Log student data
-        console.log('Student data:', studentData)
-        console.log('Student subjects array:', studentSubjectIds)
+        try {
+          setOverview(await loadDashboardOverview(user.uid, studentData, studentSubjectIds))
+        } catch {
+          // Personal details and enrolled subjects remain usable during a materials outage.
+          setOverview({ unavailable: true })
+        }
 
         // Get enrolled subjects with better error handling
         if (studentSubjectIds.length > 0) {
@@ -841,8 +798,11 @@ function StudentDashboard() {
               Dashboard Overview
             </h2>
           </div>
+          {overview.unavailable && <p role="status" className="rounded-xl bg-amber-50 p-4 text-amber-900">
+            Homework and recording counts are temporarily unavailable. Refresh to try again.
+          </p>}
           <div className="grid gap-4 md:grid-cols-2">
-            {overviewCards.map((card) => {
+            {!overview.unavailable && overviewCards.map((card) => {
               const OverviewIcon = card.icon
               return (
                 <button
@@ -902,6 +862,41 @@ function StudentDashboard() {
             </div>
           )}
         </section>
+
+        <details className="mb-8 rounded-2xl border border-blue-100 bg-white shadow-sm">
+          <summary className="cursor-pointer rounded-2xl px-5 py-4 text-lg font-bold text-blue-900 focus-visible:outline-blue-600">
+            My academic profile
+          </summary>
+          <div className="px-5 pb-5">
+            <p className="mb-4 text-sm text-gray-600">
+              {[student?.name || student?.displayName, studentYearLabel].filter(Boolean).join(' · ')}
+            </p>
+            {!subjects.length && <p className="text-gray-600">No subjects assigned yet.</p>}
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {subjects.map(subject => {
+                const info = student?.subjectSettings?.[subject.id] || {}
+                const fields = [
+                  ['Class', groupLabel(info.classGroup)],
+                  ['Exam board', info.examBoard || 'Not set'],
+                  ['Tier', !subject.id.startsWith('english_') && info.tier],
+                  ['Working grade', info.grade || 'Not set'],
+                  ['Texts', info.texts], ['Poetry', info.poems || info.anthology],
+                  ['Timetable', getClassTime(subject, info)]
+                ]
+                return <article key={subject.id} className="min-w-0 rounded-xl bg-blue-50/60 p-4">
+                  <h3 className="mb-3 font-semibold text-blue-950">{getCanonicalSubjectName(subject)}</h3>
+                  <dl className="space-y-2 text-sm">
+                    {fields.filter(([, value]) => value).map(([label, value]) =>
+                      <div key={label} className="flex flex-wrap justify-between gap-x-3">
+                        <dt className="text-gray-600">{label}</dt>
+                        <dd className="min-w-0 break-words font-medium text-gray-900">{Array.isArray(value) ? value.join(', ') : value}</dd>
+                      </div>)}
+                  </dl>
+                </article>
+              })}
+            </div>
+          </div>
+        </details>
 
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Your Subjects</h2>

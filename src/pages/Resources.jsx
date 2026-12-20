@@ -1,10 +1,10 @@
+import { getClassMaterials } from '../api/functionsClient'
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, BookOpen, Download, ChevronDown, FlaskConical, ExternalLink } from 'lucide-react'
 import { auth, db } from '../firebase'
-import { collection, query, where, getDocs } from 'firebase/firestore'
 import { getAuthorizedStudentSubject } from '../utils/studentAccess'
-import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
+import { matchesSubjectRoute } from '../utils/studentMaterialAccess'
 import { getCanonicalSubjectName } from '../utils/subjectMetadata'
 import { openR2Material } from '../utils/r2MaterialAccess'
 import { getAqaResourceTopics, getAqaTopicTracker, groupResourcesByTopic } from '../utils/resourceTopics'
@@ -69,34 +69,7 @@ function Resources() {
         setSubject(access.subject)
         setExamBoard(access.student?.subjectSettings?.[subjectId]?.examBoard || '')
 
-        const subjectQuery = query(
-          collection(db, 'resources'),
-          where('subjectId', '==', subjectId)
-        )
-        const subjectSnap = await getDocs(subjectQuery)
-        const subjectResources = subjectSnap.docs.map((doc) => ({
-          id: doc.id,
-          sourceCollection: 'resources',
-          ...doc.data()
-        }))
-
-        let studentResources = []
-        try {
-          const studentQuery = query(
-            collection(db, 'studentResources'),
-            where('subjectId', '==', subjectId),
-            where('studentId', '==', user.uid)
-          )
-          const studentSnap = await getDocs(studentQuery)
-          studentResources = studentSnap.docs.map((doc) => ({
-            id: doc.id,
-            sourceCollection: 'studentResources',
-            ...doc.data()
-          }))
-        } catch (err) {
-          console.warn('Student-specific resources could not be loaded:', err)
-        }
-
+        const { resource: available } = await getClassMaterials(subjectId, 'resource')
         const examResources = getDriveExamResources(
           access.subject,
           access.student?.subjectSettings?.[subjectId]?.examBoard || ''
@@ -119,9 +92,10 @@ function Resources() {
           access.student?.subjectSettings?.[subjectId]?.examBoard || '',
           import.meta.env.BASE_URL
         )
-        const all = [...subjectResources, ...studentResources, ...examResources, ...practicalResources, ...physicsPracticals, ...biologyPracticals, ...biologyNotes]
+        const shared = [...examResources, ...practicalResources, ...physicsPracticals, ...biologyPracticals, ...biologyNotes]
+          .filter(r => matchesSubjectRoute(r, access.student))
+        const all = [...available, ...shared]
           .filter((r) => !('approvalStatus' in r) || r.approvalStatus === 'approved')
-          .filter((r) => matchesStudentMaterialRoute(r, access.student))
           .filter((r) => !isResourceHiddenForStudent(r, access.student))
 
         setResources(all)

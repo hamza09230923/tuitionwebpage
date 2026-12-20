@@ -1,3 +1,4 @@
+import { getClassMaterials } from '../api/functionsClient'
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, FileText, Clock, Download, ExternalLink, Send, CheckCircle, ChevronDown, ChevronUp, Folder, Video } from 'lucide-react'
@@ -117,38 +118,8 @@ function Homework() {
         setAccessDenied(false)
         setSubject(access.subject)
 
-        const homeworksQuery = query(
-          collection(db, 'homeworks'),
-          where('subjectId', '==', subjectId)
-        )
-        
-        const homeworksSnapshot = await getDocs(homeworksQuery)
-        const subjectHomeworksData = homeworksSnapshot.docs.map(doc => ({
-          id: doc.id,
-          sourceCollection: 'homeworks',
-          visibility: 'subject',
-          ...doc.data()
-        }))
-
-        let studentHomeworksData = []
-        try {
-          const studentHomeworksQuery = query(
-            collection(db, 'studentHomeworks'),
-            where('subjectId', '==', subjectId),
-            where('studentId', '==', user.uid)
-          )
-          const studentHomeworksSnapshot = await getDocs(studentHomeworksQuery)
-          studentHomeworksData = studentHomeworksSnapshot.docs.map(doc => ({
-            id: doc.id,
-            sourceCollection: 'studentHomeworks',
-            visibility: 'student',
-            ...doc.data()
-          }))
-        } catch (err) {
-          console.warn('Student-specific homework could not be loaded:', err)
-        }
-
-        const homeworksData = [...subjectHomeworksData, ...studentHomeworksData]
+        const { homework: available } = await getClassMaterials(subjectId, 'homework')
+        const homeworksData = available
           .filter((homework) => !isHomeworkHiddenForStudent(homework, access.student))
           .filter((homework) => matchesStudentMaterialRoute(homework, access.student))
         

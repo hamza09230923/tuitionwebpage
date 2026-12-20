@@ -1,3 +1,4 @@
+import { courseFromKey, courseKey, groupLabel, yearMatches } from '../../functions/course.mjs'
 import SchoolAdmin from '../components/SchoolAdmin'
 import TutorPanel from '../components/TutorPanel'
 import { useState, useEffect } from 'react'
@@ -5,8 +6,8 @@ import { useNavigate } from 'react-router-dom'
 import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { onAuthStateChanged } from 'firebase/auth'
-import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, orderBy, deleteDoc, writeBatch } from 'firebase/firestore'
-import { createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster, migrateLegacyMaterialsToR2 } from '../api/functionsClient'
+import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, deleteDoc, writeBatch } from 'firebase/firestore'
+import { getClassMaterials, createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster, migrateLegacyMaterialsToR2 } from '../api/functionsClient'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { openR2Material } from '../utils/r2MaterialAccess'
@@ -61,6 +62,7 @@ const renderCourseTierBadge = (tier, subjectId, isMaterial = false) => {
 const getStudentCourseRestriction = (material, student) => {
   if (matchesStudentMaterialRoute(material, student)) return ''
   const settings = student?.subjectSettings?.[material.subjectId]
+  if ((settings?.classGroup || '') !== (material.classGroup || '')) return 'Different class / no access'
   const tier = normalizeAcademicRouteValue(material.tier)
   const studentTier = normalizeAcademicRouteValue(settings?.tier)
   if (tier && tier !== 'all-levels' && studentTier && tier !== studentTier) return 'Different tier / no access'
@@ -370,7 +372,7 @@ const getHomeworkGroupKey = (homework) => {
 const groupHomeworksForSubmissions = (homeworks) => {
   const groups = new Map()
   for (const homework of homeworks) {
-    const key = getHomeworkGroupKey(homework)
+    const key = courseKey(homework) + ':' + getHomeworkGroupKey(homework)
     const existing = groups.get(key)
     if (!existing) {
       groups.set(key, {
@@ -391,7 +393,7 @@ const getGroupedHomeworkStudents = (group, students) => {
   const studentMap = new Map()
   group.items.forEach((homework) => {
     getHomeworkTargetStudents(homework, students).forEach((student) => {
-      if (isHomeworkHiddenForStudent(homework, student)) return
+      if (!matchesStudentMaterialRoute(homework, student) || isHomeworkHiddenForStudent(homework, student)) return
       if (!studentMap.has(student.id)) studentMap.set(student.id, student)
     })
   })
@@ -430,6 +432,8 @@ function Admin() {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [examBoard, setExamBoard] = useState('')
   const [tier, setTier] = useState('')
+  const [groupSelection, setGroupSelection] = useState('')
+  const [reviewing, setReviewing] = useState('')
   const [recordingAudience, setRecordingAudience] = useState('subject')
   const [selectedRecordingStudentId, setSelectedRecordingStudentId] = useState('')
   
@@ -532,7 +536,8 @@ function Admin() {
           name: getCanonicalSubjectName(subject),
           tier,
           examBoard: teacherProfile?.classBoards?.[subject.id] || '',
-          timetable: getClassTime(subject, { tier, examBoard: teacherProfile.classBoards?.[subject.id] }),
+          classGroup: teacherProfile.classGroups?.[subject.id] || '',
+          timetable: getClassTime(subject, { tier, classGroup: teacherProfile.classGroups?.[subject.id], examBoard: teacherProfile.classBoards?.[subject.id] }),
           zoomLink: resolveClassZoomLink(subject, subject.id, tier)
         }
       })
@@ -575,12 +580,8 @@ function Admin() {
     if (!authenticated || !canManageClassMaterials || activeTab !== 'view-resources' || !selectedSubject) return
     let cancelled = false
     setTeacherResourcesLoading(true)
-    getDocs(query(collection(db, 'resources'),
-      where('subjectId', '==', selectedSubject),
-      where('tier', '==', selectedSubject.startsWith('english_') ? null : teacherProfile.classTiers?.[selectedSubject]),
-      where('examBoard', '==', teacherProfile.classBoards?.[selectedSubject])
-    )).then((snapshot) => {
-      if (!cancelled) setTeacherResources(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })))
+    getClassMaterials(selectedSubject, 'resource').then(({ resource }) => {
+      if (!cancelled) setTeacherResources(resource)
     }).catch((err) => {
       if (!cancelled) setMessage(err?.message || 'Failed to load resources for this class')
     }).finally(() => {
@@ -611,9 +612,14 @@ function Admin() {
     return teacherPermissions.includes(permission) &&
       (isEnglishSubjectData(selectedSubjectData) ? assignedTier === 'all-levels' : ['foundation', 'higher'].includes(assignedTier))
   }
-  const recipientRosterRequiresRoute = ['recording', 'homework', 'resource'].includes(activeTab) &&
-    !isEnglishSubjectData(selectedSubjectData)
-  const recipientRosterReady = !recipientRosterRequiresRoute || Boolean(examBoard && tier)
+  const editingSchool = activeTab === 'school'
+  const isUploadTab = ['recording', 'homework', 'resource'].includes(activeTab)
+  const uploadTier = isEnglishSubjectData(selectedSubjectData) ? null : tier
+  const groupOptions = Object.keys(selectedSubjectData?.classTimes || {}).map(courseFromKey)
+    .filter(c => c?.classGroup && courseKey({ ...c, classGroup: '' }) === courseKey({ examBoard, tier: uploadTier }))
+  const uploadClassGroup = isTeacher ? (teacherProfile?.classGroups?.[selectedSubject] || '')
+    : groupOptions.find(c => c.classGroup === groupSelection)?.classGroup || ''
+  const recipientRosterReady = !isUploadTab || Boolean(examBoard && (isEnglishSubjectData(selectedSubjectData) || tier))
   const selectedHomeworkStudents = enrolledStudents.filter((student) => (
     selectedHomeworkStudentIds.includes(student.id)
   ))
@@ -775,11 +781,11 @@ function Admin() {
       }
     }
 
-    if (authenticated) {
+    if (authenticated && !editingSchool) {
       loadSubjects()
     }
     return () => { cancelled = true }
-  }, [authenticated, isTeacher, teacherProfile])
+  }, [authenticated, isTeacher, teacherProfile, editingSchool])
 
   useEffect(() => {
     const loadManagedRecordings = async () => {
@@ -790,36 +796,10 @@ function Admin() {
 
       setManagedRecordingsLoading(true)
       try {
-        let recordingsSnapshot
-        try {
-          const recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', selectedSubject),
-            ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
-            ...(isTeacher && teacherProfile?.recordingsVisibleAfter ? [where('date', '>=', teacherProfile.recordingsVisibleAfter)] : []),
-            orderBy('date', 'desc')
-          )
-          recordingsSnapshot = await getDocs(recordingsQuery)
-        } catch (err) {
-          console.warn('Ordered recordings query failed, using scoped query:', err)
-          const recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', selectedSubject),
-            ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : []),
-            ...(isTeacher && teacherProfile?.recordingsVisibleAfter ? [where('date', '>=', teacherProfile.recordingsVisibleAfter), orderBy('date', 'desc')] : [])
-          )
-          recordingsSnapshot = await getDocs(recordingsQuery)
-        }
-
-        const subjectRecordingsData = recordingsSnapshot.docs
-          .map((recordingDoc) => ({
-            id: recordingDoc.id,
-            sourceCollection: 'recordings',
-            visibility: 'subject',
-            ...recordingDoc.data()
-          }))
+        const subjectRecordingsData = isTeacher
+          ? (await getClassMaterials(selectedSubject, 'recording')).recording
+          : (await getDocs(query(collection(db, 'recordings'), where('subjectId', '==', selectedSubject))))
+            .docs.map(item => ({ ...item.data(), id: item.id, sourceCollection: 'recordings', visibility: 'subject' }))
 
         let studentRecordingsData = []
         if (!isTeacher) {
@@ -870,8 +850,6 @@ function Admin() {
       setSubjectStudentsLoading(true)
       setEnrolledStudents([])
       try {
-        const filterRecipientRosterByRoute = ['recording', 'homework', 'resource'].includes(activeTab) &&
-          !isEnglishSubjectData(selectedSubjectData)
         const studentsQuery = query(
           collection(db, 'students'),
           where('subjects', 'array-contains', selectedSubject)
@@ -886,8 +864,10 @@ function Admin() {
               displayName: data.name || data.displayName || data.email || data.studentName || studentDoc.id
             }
           })
-          .filter((student) => !filterRecipientRosterByRoute || (
-            recipientRosterReady && isStudentOnSelectedRoute(student, selectedSubject, examBoard, tier)
+          .filter((student) => !isUploadTab || (
+            recipientRosterReady && isStudentOnSelectedRoute(student, selectedSubject, examBoard, uploadTier) &&
+            (student.subjectSettings?.[selectedSubject]?.classGroup || '') === uploadClassGroup &&
+            yearMatches(uploadClassGroup, student.schoolYear)
           ))
           .sort((a, b) => getStudentDisplayName(a).localeCompare(getStudentDisplayName(b)))
 
@@ -911,7 +891,7 @@ function Admin() {
     }
 
     loadSubjectStudents()
-  }, [activeTab, authenticated, isAdmin, selectedSubject, selectedSubjectData, examBoard, tier, recipientRosterReady])
+  }, [activeTab, authenticated, isAdmin, selectedSubject, selectedSubjectData, examBoard, tier, recipientRosterReady, uploadTier, uploadClassGroup, isUploadTab])
 
   useEffect(() => {
     const loadManagedHomeworks = async () => {
@@ -922,21 +902,10 @@ function Admin() {
 
       setManagedHomeworksLoading(true)
       try {
-        const homeworksQuery = query(
-          collection(db, 'homeworks'),
-          where('subjectId', '==', selectedSubject),
-          ...(isTeacher ? [where('tier', '==', isEnglishSubjectData(selectedSubjectData) ? null : teacherProfile?.classTiers?.[selectedSubject])] : []),
-            ...(isTeacher && teacherProfile?.classBoards?.[selectedSubject] ? [where('examBoard', '==', teacherProfile?.classBoards?.[selectedSubject])] : [])
-        )
-
-        const homeworksSnapshot = await getDocs(homeworksQuery)
-        const subjectHomeworksData = homeworksSnapshot.docs
-          .map((homeworkDoc) => ({
-            id: homeworkDoc.id,
-            sourceCollection: 'homeworks',
-            visibility: 'subject',
-            ...homeworkDoc.data()
-          }))
+        const subjectHomeworksData = isTeacher
+          ? (await getClassMaterials(selectedSubject, 'homework')).homework
+          : (await getDocs(query(collection(db, 'homeworks'), where('subjectId', '==', selectedSubject))))
+            .docs.map(item => ({ ...item.data(), id: item.id, sourceCollection: 'homeworks', visibility: 'subject' }))
 
         let studentHomeworksData = []
         if (!isTeacher) {
@@ -1134,10 +1103,11 @@ function Admin() {
 
   useEffect(() => {
     if (activeTab !== 'class-groups' || !authenticated || !isAdmin) return
-    loadClassDirectory(true)
+    loadClassDirectory(false)
   }, [activeTab, authenticated, isAdmin])
 
   useEffect(() => {
+    setGroupSelection('')
     // Update selected subject data when subject changes
     const subject = subjects.find(s => s.id === selectedSubject)
     setSelectedSubjectData(subject || null)
@@ -1267,6 +1237,7 @@ function Admin() {
       const selectedRecordingStudent = enrolledStudents.find((student) => student.id === selectedRecordingStudentId)
       setUploadProgress(0)
       const uploadConfig = await createR2AdminUpload({
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         examBoard,
         tier: isEnglishSubject() ? 'all-levels' : tier,
@@ -1283,6 +1254,7 @@ function Admin() {
         RECORDING_UPLOAD_TIMEOUT_MS
       )
       const recordingPayload = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         title: recordingTitle,
         examBoard: examBoard,
@@ -1305,13 +1277,32 @@ function Admin() {
       setRecordingAudience('subject')
       setSelectedRecordingStudentId('')
 
-      setMessage('Recording uploaded and published successfully!')
+      setMessage('Recording uploaded. Awaiting administrator approval.')
     } catch (err) {
       console.error('Error adding recording:', err)
       setMessage(err?.message || 'Failed to upload recording')
       setUploadProgress(0)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const reviewRecording = async (recording, approvalStatus) => {
+    if (!isAdmin || reviewing) return
+    if (approvalStatus === 'rejected' && !window.confirm('Keep this recording private from students?')) return
+    const source = getRecordingCollection(recording)
+    setReviewing(recording.id)
+    try {
+      await updateDoc(doc(db, source, recording.id), {
+        approvalStatus, reviewedBy: auth.currentUser.uid, reviewedAt: serverTimestamp()
+      })
+      setManagedRecordings(rows => rows.map(row => row.id === recording.id && getRecordingCollection(row) === source
+        ? { ...row, approvalStatus } : row))
+      setMessage(approvalStatus === 'approved' ? 'Recording approved.' : 'Recording hidden from students.')
+    } catch (error) {
+      setMessage('Review failed. ' + error.message)
+    } finally {
+      setReviewing('')
     }
   }
 
@@ -1703,6 +1694,7 @@ function Admin() {
       if (homeworkFile) {
         setHomeworkUploadProgress(0)
         const uploadConfig = await createR2AdminUpload({
+          classGroup: uploadClassGroup,
           subjectId: selectedSubject,
           examBoard,
           tier: isEnglishSubject() ? 'all-levels' : tier,
@@ -1730,6 +1722,7 @@ function Admin() {
       }
 
       const pendingHomework = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         title: homeworkTitle,
         description: homeworkDescription,
@@ -1811,6 +1804,7 @@ function Admin() {
     try {
       setResourceUploadProgress(0)
       const uploadConfig = await createR2AdminUpload({
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         examBoard,
         tier: isEnglishSubject() ? 'all-levels' : tier,
@@ -1828,6 +1822,7 @@ function Admin() {
         setResourceUploadProgress
       )
       const pendingResource = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         title: resourceTitleWithTopic(
           resourceTitle,
@@ -2178,6 +2173,14 @@ function Admin() {
               </option>
             ))}
           </select>
+          {isUploadTab && groupOptions.length > 0 && <label className="mt-3 block text-sm font-medium">
+            Class group
+            <select className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
+              value={uploadClassGroup} onChange={e => setGroupSelection(e.target.value)}>
+              <option value="">Mixed years</option>
+              {groupOptions.map(c => <option value={c.classGroup} key={c.classGroup}>{groupLabel(c.classGroup)}</option>)}
+            </select>
+          </label>}
           {activeTab === 'view-submissions' ? (
             <p className="mt-2 text-sm text-purple-800">
               Showing who submitted and who has not for <strong>{selectedSubjectData ? getCanonicalSubjectName(selectedSubjectData) : 'this subject'}</strong> only. Switch subjects here to review another class.
@@ -2195,7 +2198,7 @@ function Admin() {
           <form onSubmit={handleSubmitRecording} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Add New Recording</h2>
             <p className="text-sm text-gray-600 mb-6">
-              Recordings are visible to the selected students immediately after upload.
+              Students can watch a recording once an administrator approves it in Manage Recordings.
             </p>
             
             <div className="space-y-4">
@@ -2321,7 +2324,7 @@ function Admin() {
               )}
               
               <div className="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-700">
-                Your video is stored privately in R2; save it on the next page to publish it.
+                Your video stays private while it awaits review.
               </div>
 
               <div>
@@ -2385,7 +2388,7 @@ function Admin() {
                 {managedRecordings.map((recording) => {
                   const targetStudents = getRecordingTargetStudents(recording, enrolledStudents)
                   const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(recording, student))
-                  const isPublished = recording.approvalStatus !== 'rejected'
+                  const isPublished = recording.approvalStatus === 'approved'
                   const accessStudents = matchingStudents.filter((student) => isPublished && !isRecordingHiddenForStudent(recording, student))
                   const removedStudents = matchingStudents.filter((student) => isRecordingHiddenForStudent(recording, student))
 
@@ -2411,7 +2414,7 @@ function Admin() {
                           <div className="space-y-1 text-sm text-gray-600">
                             <p>
                               <span className="font-medium">Access:</span>{' '}
-                              {recording.visibility === 'student'
+                              {!isPublished ? 'Private until approved' : recording.visibility === 'student'
                                 ? isTeacher ? 'Specific student' : recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'
                                 : isAdmin
                                   ? `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`
@@ -2430,6 +2433,21 @@ function Admin() {
                             )}
                           </div>
 
+                          <div className="my-3 flex flex-wrap items-center gap-2 text-sm">
+                            <span className="font-medium text-gray-700">{groupLabel(recording.classGroup)}</span>
+                            <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + (isPublished
+                              ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-900')}>
+                              {isPublished ? 'Approved' : recording.approvalStatus === 'rejected' ? 'Rejected' : 'Awaiting approval'}
+                            </span>
+                            {isAdmin && !isPublished && <button disabled={Boolean(reviewing)}
+                              onClick={() => reviewRecording(recording, 'approved')}
+                              className="rounded-lg bg-green-700 px-3 py-1.5 text-white disabled:opacity-50">Approve</button>}
+                            {isAdmin && recording.approvalStatus !== 'rejected' && <button disabled={Boolean(reviewing)}
+                              onClick={() => reviewRecording(recording, 'rejected')}
+                              className="rounded-lg border border-red-200 px-3 py-1.5 text-red-700 disabled:opacity-50">
+                              {isPublished ? 'Withdraw approval' : 'Reject'}
+                            </button>}
+                          </div>
                           {(recording.videoUrl || recording.r2Key) && (
                             <button
                               type="button"
@@ -2611,6 +2629,7 @@ function Admin() {
                               <Clock className="h-4 w-4 text-gray-400" />
                               <span><span className="font-medium">Due:</span> {formatHomeworkDate(homework.dueDate)}</span>
                             </p>
+                            <p><span className="font-medium">Class:</span> {groupLabel(homework.classGroup)}</p>
                             <p><span className="font-medium">Exam Board:</span> {homework.examBoard || 'Not set'}</p>
                             {homework.attachmentName && (
                               <p><span className="font-medium">File:</span> {homework.attachmentName}</p>

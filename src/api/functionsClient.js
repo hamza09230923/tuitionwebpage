@@ -85,3 +85,6 @@ export const createResource = (payload) =>
 
 export const registerWebinar = (payload) =>
   callPublicFunction('registerWebinar', payload)
+
+export const getClassMaterials = (subjectId, ...types) =>
+  callFunction('getClassMaterials', { subjectId, types })

@@ -16,7 +16,8 @@ service cloud.firestore {
     }
 
     function ownsUpload() {
-      return isTeacher() && resource.data.createdBy == request.auth.uid;
+      return isTeacher() && resource.data.get('createdBy', '') == request.auth.uid &&
+        canManageClassMaterials() && isAssignedTeacherMaterial(resource.data);
     }
 
     function canManageClassMaterials() {
@@ -38,8 +39,8 @@ service cloud.firestore {
 
     function isAssignedTeacherMaterial(material) {
       return isAssignedTeacherClass(material.subjectId, material.tier) &&
-        (!(material.subjectId in teacherProfile().get('classBoards', {})) ||
-          teacherProfile().classBoards[material.subjectId] == material.examBoard);
+        teacherProfile().classBoards[material.subjectId] == material.examBoard &&
+        teacherProfile().get('classGroups', {}).get(material.subjectId, '') == material.get('classGroup', '');
     }
 
     // A class document contains tutorIds and studentIds arrays.  Keeping the
@@ -75,12 +76,6 @@ service cloud.firestore {
         subjectId in studentSubjects();
     }
 
-    // List queries are by subjectId only. Route and hidden-file checks cannot
-    // live here: if one matching document is hidden or on another board/tier,
-    // Firestore rejects the entire query and students see "Failed to load".
-    // The app filters hidden items and course routes after the list returns.
-    // Private R2 downloads still enforce hidden IDs and academic route.
-
     match /admins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
       allow write: if isAdmin();
@@ -110,11 +105,9 @@ service cloud.firestore {
       }
     }
 
-    // Metadata only: the R2 key is never a public URL. The R2 access service
-    // checks the same class membership before issuing any upload or download.
+    // Legacy class membership alone cannot establish route or recording approval.
     match /classMaterials/{materialId} {
-      allow read: if isClassMember(resource.data.classId);
-      allow create, update, delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     match /classSubmissions/{submissionId} {
@@ -144,68 +137,43 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Class lists and signed URLs both go through the Functions access check.
+    // Restrict recording reviews to metadata so replacing a video needs fresh approval.
+    function reviewRecording() {
+      return isAdmin() && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title']) ||
+        (request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['approvalStatus', 'reviewedAt', 'reviewedBy']) &&
+        request.resource.data.approvalStatus in ['approved', 'rejected'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        request.resource.data.reviewedAt == request.time));
+    }
+
     match /recordings/{recordingId} {
-      allow read: if isAdmin() ||
-        (isAssignedTeacherMaterial(resource.data) &&
-          (!('recordingsVisibleAfter' in teacherProfile()) ||
-            resource.data.date >= teacherProfile().recordingsVisibleAfter)) || (
-        isEnrolledIn(resource.data.subjectId)
-      );
-      allow create, update, delete: if isAdmin();
+      allow read, delete: if isAdmin();
+      allow update: if reviewRecording();
     }
 
     match /studentRecordings/{recordingId} {
-      allow read: if isAdmin() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId)
-      );
-      allow create, update, delete: if isAdmin();
+      allow read, delete: if isAdmin();
+      allow update: if reviewRecording();
     }
 
     match /homeworks/{homeworkId} {
-      allow read: if isAdmin() ||
-        (canManageClassMaterials() && isAssignedTeacherMaterial(resource.data)) ||
-        isEnrolledIn(resource.data.subjectId);
-      allow create, update: if isAdmin();
+      allow read, create, update: if isAdmin();
       allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentHomeworks/{homeworkId} {
-      allow read: if isAdmin() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId)
-      );
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     match /resources/{resourceId} {
-      allow read: if isAdmin() ||
-        (canManageClassMaterials() && isAssignedTeacherMaterial(resource.data)) || (
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isAdmin();
+      allow read, create, update: if isAdmin();
       allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentResources/{resourceId} {
-      allow read: if isAdmin() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isAdmin();
-      allow delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     match /webinarRegistrations/{registrationId} {

@@ -71,8 +71,19 @@ test('tutor creation requires distinct subjects and saves the chosen boards and 
   const auth = { createUser: async () => ({ uid: 'new' }) }
   await manageSchool(db, auth, { ...input, classes: [maths, english] })
   assert.deepEqual(saved.subjects, [maths.subjectId, id])
-  assert.deepEqual(saved.classIds, ['maths_001_higher', 'english_lit_001_all'])
+  assert.deepEqual(saved.classIds, ['maths_001:edexcel-higher', 'english_lit_001:aqa-all-levels'])
   assert.equal(rosterEntry('s', student, id, saved).grade, '6')
   assert.equal(rosterEntry('s', student, maths.subjectId, saved).grade, '7')
   assert.equal(rosterEntry('s', student, 'physics_001', saved), null)
+})
+
+test('named classes separate years and parallel groups even on the same route', () => {
+  const group = { ...maths, classGroup: 'y10-a' }
+  const tutor = teacherAssignment({}, maths.subjectId, group, true)
+  const profile = studentFields({ schoolYear: 'Year 10', classes: [group] })
+  const read = student => rosterEntry('s', student, maths.subjectId, tutor)
+  assert.equal(read(profile).grade, '7')
+  assert.equal(read({ ...profile, schoolYear: 'Year 11' }), null)
+  assert.equal(read(studentFields({ schoolYear: '10', classes: [{ ...group, classGroup: 'y10-b' }] })), null)
+  assert.throws(() => studentFields({ schoolYear: 'Year 11', classes: [group] }), /School year/)
 })

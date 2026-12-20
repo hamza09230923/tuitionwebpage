@@ -16,7 +16,7 @@ const admin = require('firebase-admin')
 const express = require('express')
 const { initializeApp } = require('firebase/app')
 const { getAuth, connectAuthEmulator, signInWithEmailAndPassword } = require('firebase/auth')
-const { getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc, setLogLevel } = require('firebase/firestore')
+const { getFirestore, connectFirestoreEmulator, doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, setLogLevel } = require('firebase/firestore')
 const db = admin.firestore()
 const auth = admin.auth()
 const password = 'Local-only-1234'
@@ -63,16 +63,16 @@ const roster = async actor => (await success(actor, 'getTeacherClassRoster', { s
 
 // Compile only the panel for jsdom. Use the real connected Firebase SDK in place
 // of the production configuration and route functionsClient to loopback.
-async function renderTutor(tutor) {
+async function renderPanel(account, directory = false) {
   const { JSDOM } = require('jsdom')
   const dom = new JSDOM('<!doctype html><body></body>', { url: baseUrl + '/admin' })
   global.window = dom.window
   global.document = dom.window.document
   global.HTMLElement = dom.window.HTMLElement
   global.Node = dom.window.Node
-  global.localSchoolFirebase = tutor
+  global.localSchoolFirebase = account
   const { outputFiles } = await require('esbuild').build({
-    entryPoints: [path.resolve('src/pages/Admin.jsx')], bundle: true, write: false,
+    entryPoints: [path.resolve(directory ? 'src/components/SchoolAdmin.jsx' : 'src/pages/Admin.jsx')], bundle: true, write: false,
     packages: 'external', platform: 'node', format: 'cjs', jsx: 'automatic',
     define: { 'import.meta.env': JSON.stringify({ VITE_FUNCTIONS_BASE_URL: baseUrl }) },
     plugins: [{ name: 'local-firebase', setup(builder) {
@@ -91,7 +91,7 @@ async function renderTutor(tutor) {
   const until = predicate => waitFor(() => {
     if (!predicate()) throw Error('Panel did not reach expected state')
   }, { timeout: 6000 })
-  await until(() => view.queryByText('Teacher Panel'))
+  await until(() => view.queryByText(directory ? 'Tutors' : 'Teacher Panel'))
   return { ...view, until, fireEvent }
 }
 
@@ -99,7 +99,7 @@ async function run() {
   setLogLevel('silent')
   const app = express()
   app.use(express.json())
-  for (const name of ['manageSchool', 'getTeacherClassRoster']) app.post('/' + name, handlers[name])
+  for (const name of ['manageSchool', 'getTeacherClassRoster', 'getClassMaterials', 'createRecording', 'getR2DownloadUrl', 'createR2AdminUpload']) app.post('/' + name, handlers[name])
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   baseUrl = 'http://127.0.0.1:' + server.address().port
@@ -128,6 +128,118 @@ async function run() {
     assert.equal(saved.subjectSettings[english.subjectId].texts, 'Macbeth')
     assert.equal(saved.password, undefined)
   })
+  if (process.argv.includes('--tutors')) {
+    for (const action of ['createTutor', 'updateTutor', 'deleteTutor']) {
+      assert.equal((await api(tutor, 'manageSchool', { action, uid: other.uid })).status, 403)
+    }
+    for (const target of [administrator, student]) {
+      await assert.rejects(manage({ action: 'deleteTutor', uid: target.uid }), /dedicated tutor/)
+      assert.ok(await auth.getUser(target.uid))
+    }
+    console.log('PASS admin-only actions and protected account types')
+    const view = await renderPanel(administrator, true)
+    const click = label => view.fireEvent.click(view.getByText(label))
+    const fill = (label, value) => view.fireEvent.change(view.getByLabelText(label), { target: { value } })
+    click('Tutors')
+    click('Add tutor')
+    fill('Full name', 'New Tutor')
+    fill('Login email', 'new@example.test')
+    fill('Initial password', password)
+    view.fireEvent.click(view.getByLabelText('Maths'))
+    click('Create tutor')
+    await view.until(() => view.queryByLabelText('Edit New Tutor'))
+    const created = await auth.getUserByEmail('new@example.test')
+    const ref = db.doc('teachers/' + created.uid)
+    await ref.update({ permissions: ['view_recordings'], classTutor: false })
+    await db.doc('classes/local').set({ tutorIds: [created.uid, tutor.uid], subjectId: maths.subjectId })
+    await db.doc('resources/archive').set({ createdBy: created.uid, title: 'Keep' })
+    view.fireEvent.click(view.getByLabelText('Edit New Tutor'))
+    assert.equal(view.queryByLabelText('Initial password'), null)
+    fill('Full name', 'Edited Tutor')
+    fill('Login email', 'edited@example.test')
+    fill('Maths tier', 'Foundation')
+    click('Save changes')
+    await view.until(() => view.queryByLabelText('Edit Edited Tutor'))
+    const updated = (await ref.get()).data()
+    assert.equal((await auth.getUserByEmail('edited@example.test')).uid, created.uid)
+    assert.equal(updated.classTiers[maths.subjectId], 'Foundation')
+    assert.deepEqual(updated.permissions, ['view_recordings'])
+    assert.equal(updated.classTutor, false)
+    assert.deepEqual((await db.doc('classes/local').get()).data().tutorIds, [tutor.uid])
+    console.log('PASS admin form create, edit, class reassignment and permissions')
+    view.fireEvent.click(view.getByLabelText('Edit Edited Tutor'))
+    window.confirm = () => false
+    click('Delete tutor account')
+    assert.ok((await ref.get()).exists)
+    window.confirm = () => true
+    click('Delete tutor account')
+    await view.until(() => view.queryByText('Tutor account deleted.'))
+    assert.ok(!(await ref.get()).exists)
+    await assert.rejects(auth.getUser(created.uid), { code: 'auth/user-not-found' })
+    assert.ok((await db.doc('resources/archive').get()).exists)
+    assert.ok((await db.doc('students/' + uid).get()).exists)
+    const audit = await db.collection('auditLogs').where('tutorId', '==', created.uid).get()
+    assert.equal(audit.size, 3)
+    assert.ok(audit.docs.every(item => item.data().actor === administrator.uid))
+    console.log('PASS cancellation, deletion, content retention and audit records')
+    view.unmount()
+    server.close()
+    return failures.length ? 1 : 0
+  }
+  if (process.argv.includes('--materials')) {
+    // The SDK only signs URLs here. Never upload or fetch a real object.
+    Object.assign(process.env, { R2_ACCOUNT_ID: 'local', R2_ACCESS_KEY_ID: 'test',
+      R2_SECRET_ACCESS_KEY: 'demo-only', R2_BUCKET_NAME: 'local' })
+    const list = actor => success(actor, 'getClassMaterials', { subjectId: maths.subjectId, types: ['recording', 'homework', 'resource'] })
+    const review = (actor, id, status) => updateDoc(doc(actor.db, 'recordings', id), {
+      approvalStatus: status, reviewedAt: serverTimestamp(), reviewedBy: actor.uid
+    })
+    const upload = await success(tutor, 'createR2AdminUpload', { ...maths,
+      uploadType: 'recording', fileName: 'test.mp4', contentType: 'video/mp4' })
+    assert.match(upload.uploadUrl, /if-none-match/i)
+    const { id } = await success(tutor, 'createRecording', { ...maths,
+      r2Key: upload.r2Key, title: 'Lesson', approvalStatus: 'approved' })
+    const download = () => api(student, 'getR2DownloadUrl', { collection: 'recordings', documentId: id })
+    assert.equal((await list(tutor)).recording[0].approvalStatus, 'pending')
+    assert.equal((await list(student)).recording.length, 0)
+    assert.equal((await download()).status, 403)
+    await denied(review(tutor, id, 'approved'))
+    await denied(review(student, id, 'approved'))
+    await review(administrator, id, 'approved')
+    assert.equal((await list(student)).recording[0].id, id)
+    assert.equal((await download()).status, 200)
+    await review(administrator, id, 'rejected')
+    assert.equal((await download()).status, 403)
+    console.log('PASS recording creation, approval, withdrawal and download authorization')
+    for (const source of ['recordings', 'homeworks', 'resources', 'studentRecordings', 'studentHomeworks', 'studentResources']) {
+      const target = source.startsWith('student') ? { studentId: uid } : {}
+      await db.doc(source + '/wrong').set({ ...maths, ...target, tier: 'Foundation', approvalStatus: 'approved' })
+      await db.doc(source + '/wrongBoard').set({ ...maths, ...target, examBoard: 'AQA', approvalStatus: 'approved' })
+      await denied(getDoc(doc(student.db, source, 'wrong')))
+      await denied(getDoc(doc(tutor.db, source, 'wrongBoard')))
+    }
+    await db.doc('recordings/legacy').set({ ...maths })
+    await db.doc('studentRecordings/mine').set({ ...maths, studentId: uid, approvalStatus: 'approved', r2Key: 'local' })
+    assert.deepEqual((await list(student)).recording.map(r => r.id), ['mine'])
+    assert.deepEqual((await list(student)).homework, [])
+    assert.deepEqual((await list(student)).resource, [])
+    console.log('PASS direct reads blocked, cross-board and cross-tier materials excluded')
+    const group = { ...maths, classGroup: 'y11-a' }
+    await manage({ ...group, action: 'saveClass', tutorIds: [], timetable: 'Monday' })
+    await manage({ ...input, uid, classes: [group] })
+    assert.deepEqual(await roster(tutor), [])
+    assert.deepEqual((await list(student)).recording, [])
+    assert.equal((await api(student, 'getR2DownloadUrl', { collection: 'studentRecordings', documentId: 'mine' })).status, 403)
+    await manage({ ...maths, action: 'saveClass', tutorIds: [], editing: true })
+    await manage({ ...group, action: 'saveClass', tutorIds: [tutor.uid], editing: true })
+    assert.equal((await roster(tutor))[0].id, uid)
+    await db.doc('homeworks/assigned').set({ ...group, createdBy: tutor.uid })
+    assert.equal((await list(student)).homework[0].id, 'assigned')
+    await deleteDoc(doc(tutor.db, 'homeworks', 'assigned'))
+    console.log('PASS group transfer, personal file revocation, tutor register and ownership')
+    server.close()
+    return failures.length ? 1 : 0
+  }
   await check(2, 'student without login', async () => {
     const before = (await auth.listUsers()).users.length
     const profile = { action: 'saveStudent', name: 'Profile Only', classes: [english] }
@@ -159,7 +271,7 @@ async function run() {
     assert.deepEqual((await roster(tutor)).map(s => s.id), [uid])
     const second = await success(other, 'getTeacherClassRoster', { subjectId: english.subjectId })
     assert.ok(second.students.some(s => s.id === uid && s.poems === english.poems))
-    panel = await renderTutor(tutor)
+    panel = await renderPanel(tutor)
     await panel.until(() => panel.queryByLabelText('View profile for ' + input.name))
   })
   await check(5, 'read-only academic profile', async () => {
@@ -239,7 +351,8 @@ async function run() {
       subjectSettings: { [maths.subjectId]: { tier: 'Higher', examBoard: 'Edexcel', legacyValue: 42 } } })
     await db.doc('recordings/old').set({ subjectId: maths.subjectId, title: 'Old recording' })
     const old = await client(legacy.email)
-    assert.ok((await getDoc(doc(old.db, 'recordings', 'old'))).exists())
+    await denied(getDoc(doc(old.db, 'recordings', 'old')))
+    assert.ok((await db.doc('recordings/old').get()).exists())
     assert.ok((await roster(tutor)).some(s => s.name === 'Legacy'))
     await manage({ ...input, name: 'Legacy Edited', uid: legacy.uid, email: legacy.email, classes: [maths] })
     await panel.until(() => panel.queryByLabelText('View profile for Legacy Edited'))

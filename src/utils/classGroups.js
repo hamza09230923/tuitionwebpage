@@ -1,3 +1,5 @@
+import { courseKey, courseId, groupLabel, yearMatches } from '../../functions/course.mjs'
+export { courseKey }
 import { getCanonicalSubjectName, isCrashCourseSubject } from './subjectMetadata.js'
 
 export const FOUNDATION_TIER_ZOOM_LINKS = {
@@ -53,12 +55,6 @@ export const normalizeTierLabel = (subjectId, tier) => {
   if (value === 'foundation') return 'Foundation'
   if (value === 'higher') return 'Higher'
   return isTieredSubjectId(subjectId) ? 'Unassigned' : null
-}
-
-export const getClassGroupId = (subjectId, tierLabel) => {
-  const safeSubject = String(subjectId || 'subject').replace(/[^\w-]+/g, '_')
-  if (!tierLabel || tierLabel === 'All') return `${safeSubject}_all`
-  return `${safeSubject}_${tierLabel.toLowerCase()}`
 }
 
 export const resolveClassZoomLink = (subject, subjectId, tierLabel) => {
@@ -142,11 +138,12 @@ export const buildClassGroupRecords = (students, subjects) => {
       const setting = settings[subjectId] || {}
       const tierLabel = normalizeTierLabel(subjectId, setting.tier) || (isEnglishSubjectId(subjectId) ? 'All' : 'Unassigned')
       const examBoard = String(setting.examBoard || '').trim() || null
-      const groupId = getClassGroupId(subjectId, tierLabel)
+      if (!yearMatches(setting.classGroup, student.schoolYear)) continue
+      const groupId = courseId(subjectId, setting)
       const existing = groups.get(groupId) || {
         id: groupId,
         subjectId,
-        subjectName: getCanonicalSubjectName(subject),
+        subjectName: getCanonicalSubjectName(subject) + ' · ' + groupLabel(setting.classGroup),
         tier: tierLabel === 'All' ? null : tierLabel,
         examBoard: examBoard,
         zoomLink: resolveClassZoomLink(subject, subjectId, tierLabel),
@@ -211,8 +208,5 @@ export const buildStudentClassLists = (students, subjects) => {
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
-
-export const courseKey = settings =>
-  ((settings?.examBoard || '') + '-' + (settings?.tier || 'all-levels')).toLowerCase()
 
 export const getClassTime = (subject, settings) => subject.classTimes?.[courseKey(settings)] || ''

@@ -1,3 +1,4 @@
+import { groupLabel } from '../../functions/course.mjs'
 import { useState } from 'react'
 import {
   ArrowLeft, Atom, BookOpen, Calculator, CalendarDays, Check, ClipboardCopy,
@@ -39,6 +40,7 @@ function LessonHeader({ course }) {
         <div className="flex items-center gap-2 text-xs font-bold text-blue-100">
           {course.examBoard && <span className="rounded-md bg-white/15 px-2.5 py-1">{course.examBoard}</span>}
           <span className="rounded-md bg-sky-100 px-2.5 py-1 text-sky-950">{course.tier || 'All levels'}</span>
+          <span>{groupLabel(course.classGroup)}</span>
         </div>
         <h2 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{course.name}</h2>
         <p className="mt-2 flex items-center gap-2 text-sm text-blue-100">
@@ -67,7 +69,7 @@ export default function TutorPanel({
 }) {
   const [attendance, setAttendance] = useState({})
   const course = classes.find(c => c.id === selectedSubject)
-  const classKey = course && [course.id, course.tier, course.examBoard].join(':')
+  const classKey = course && [course.id, course.tier, course.examBoard, course.classGroup].join(':')
   const visibleTabs = tabs.filter(item => {
     if (item.id === 'manage-homework') return canViewHomework
     if (item.id === 'view-resources') return canViewResources

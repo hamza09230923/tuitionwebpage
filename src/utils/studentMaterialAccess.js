@@ -2,6 +2,13 @@ const normalizeRouteValue = (value) => String(value || '').trim().toLowerCase()
 
 export function matchesStudentMaterialRoute(material, student) {
   const settings = student?.subjectSettings?.[material.subjectId]
+  if ((material.classGroup || '') !== (settings?.classGroup || '')) return false
+  return matchesSubjectRoute(material, student)
+}
+
+// Curriculum resources bundled with the site are shared across class groups.
+export function matchesSubjectRoute(material, student) {
+  const settings = student?.subjectSettings?.[material.subjectId]
   const board = normalizeRouteValue(material.examBoard)
   const tier = normalizeRouteValue(material.tier)
   const studentBoard = normalizeRouteValue(settings?.examBoard)
