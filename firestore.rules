@@ -15,8 +15,49 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
     }
 
-    function isStaff() {
-      return isAdmin() || isTeacher();
+    function ownsUpload() {
+      return isTeacher() && resource.data.get('createdBy', '') == request.auth.uid &&
+        canManageClassMaterials() && isAssignedTeacherMaterial(resource.data);
+    }
+
+    function canManageClassMaterials() {
+      return isTeacher() && (teacherProfile().get('classTutor', false) ||
+        request.auth.token.email in ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk']);
+    }
+
+    function teacherProfile() {
+      return get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data;
+    }
+
+    function isAssignedTeacherClass(subjectId, tier) {
+      return isTeacher() &&
+        subjectId in teacherProfile().subjects &&
+        (teacherProfile().classTiers[subjectId] == tier ||
+          (subjectId.matches('english_.*') &&
+            teacherProfile().classTiers[subjectId] == 'all-levels' && tier == null));
+    }
+
+    function isAssignedTeacherMaterial(material) {
+      return isAssignedTeacherClass(material.subjectId, material.tier) &&
+        teacherProfile().classBoards[material.subjectId] == material.examBoard &&
+        teacherProfile().get('classGroups', {}).get(material.subjectId, '') == material.get('classGroup', '');
+    }
+
+    // A class document contains tutorIds and studentIds arrays.  Keeping the
+    // membership check here makes the same permission apply to homework,
+    // videos, resources and submitted work.
+    function isClassTutor(classId) {
+      return isTeacher() &&
+        request.auth.uid in get(/databases/$(database)/documents/classes/$(classId)).data.tutorIds;
+    }
+
+    function isClassStudent(classId) {
+      return signedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/classes/$(classId)).data.studentIds;
+    }
+
+    function isClassMember(classId) {
+      return isAdmin() || isClassTutor(classId) || isClassStudent(classId);
     }
 
     function isOwnStudent(uid) {
@@ -41,85 +82,98 @@ service cloud.firestore {
     }
 
     match /teachers/{uid} {
-      allow read: if signedIn() && request.auth.uid == uid;
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
       allow write: if isAdmin();
     }
 
     match /students/{uid} {
-      allow read: if isOwnStudent(uid) || isStaff();
-      allow write: if isStaff();
+      allow read: if isOwnStudent(uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Admins create classes and enrol tutors and students.  Tutors can only
+    // access the classes in which their UID appears in tutorIds.
+    match /classes/{classId} {
+      allow read: if isAdmin() || isClassStudent(classId) ||
+        isClassTutor(classId);
+      allow create, update, delete: if isAdmin();
+
+      match /students/{studentId} {
+        allow read: if isAdmin() ||
+          (signedIn() && request.auth.uid == studentId && isClassStudent(classId));
+        allow write: if isAdmin();
+      }
+    }
+
+    // Legacy class membership alone cannot establish route or recording approval.
+    match /classMaterials/{materialId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /classSubmissions/{submissionId} {
+      allow read: if isClassTutor(resource.data.classId) ||
+        (signedIn() && resource.data.studentId == request.auth.uid && isClassStudent(resource.data.classId));
+      allow create: if (signedIn() && request.resource.data.studentId == request.auth.uid &&
+          isClassStudent(request.resource.data.classId)) ||
+        isClassTutor(request.resource.data.classId);
+      allow update: if isClassTutor(resource.data.classId) ||
+        (signedIn() && resource.data.studentId == request.auth.uid && isClassStudent(resource.data.classId));
+      allow delete: if isClassTutor(resource.data.classId) || isAdmin();
+    }
+
+    match /classGroups/{groupId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /studentClassLists/{studentId} {
+      allow read: if isAdmin() || isOwnStudent(studentId);
+      allow write: if isAdmin();
     }
 
     match /subjects/{subjectId} {
-      allow read: if isStaff() || isEnrolledIn(subjectId);
-      allow write: if isStaff();
+      allow read: if isAdmin() ||
+        (isTeacher() && subjectId in teacherProfile().subjects) ||
+        isEnrolledIn(subjectId);
+      allow write: if isAdmin();
+    }
+
+    // Class lists and signed URLs both go through the Functions access check.
+    // Restrict recording reviews to metadata so replacing a video needs fresh approval.
+    function reviewRecording() {
+      return isAdmin() && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title']) ||
+        (request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['approvalStatus', 'reviewedAt', 'reviewedBy']) &&
+        request.resource.data.approvalStatus in ['approved', 'rejected'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        request.resource.data.reviewedAt == request.time));
     }
 
     match /recordings/{recordingId} {
-      allow read: if isStaff() || (
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow read, delete: if isAdmin();
+      allow update: if reviewRecording();
     }
 
     match /studentRecordings/{recordingId} {
-      allow read: if isStaff() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow read, delete: if isAdmin();
+      allow update: if reviewRecording();
     }
 
     match /homeworks/{homeworkId} {
-      allow read: if isStaff() || isEnrolledIn(resource.data.subjectId);
-      allow create, update, delete: if isStaff();
+      allow read, create, update: if isAdmin();
+      allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentHomeworks/{homeworkId} {
-      allow read: if isStaff() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId)
-      );
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     match /resources/{resourceId} {
-      allow read: if isStaff() || (
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow read, create, update: if isAdmin();
+      allow delete: if isAdmin() || ownsUpload();
     }
 
     match /studentResources/{resourceId} {
-      allow read: if isStaff() || (
-        signedIn() &&
-        resource.data.studentId == request.auth.uid &&
-        isEnrolledIn(resource.data.subjectId) &&
-        (
-          !('approvalStatus' in resource.data) ||
-          resource.data.approvalStatus == 'approved'
-        )
-      );
-      allow create, update: if isStaff();
-      allow delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     match /webinarRegistrations/{registrationId} {
@@ -131,13 +185,14 @@ service cloud.firestore {
       allow read: if signedIn() && resource.data.studentId == request.auth.uid;
       // Students can create submissions for themselves only
       allow create: if signedIn() && request.resource.data.studentId == request.auth.uid;
+      // Only admins can mark a student as done even if they did not submit a file.
+      allow create: if isAdmin();
       // Students can update their own submission (to change link)
       allow update: if signedIn() && resource.data.studentId == request.auth.uid;
-      // Only staff can read all submissions
-      allow read: if isStaff();
-      // Only staff can update (mark as marked) and delete
-      allow update: if isStaff();
-      allow delete: if isStaff();
+      // Only admins can read, update, or delete all submissions.
+      allow read: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
     }
   }
 }

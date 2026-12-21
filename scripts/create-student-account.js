@@ -14,6 +14,7 @@ import {
 } from 'firebase/auth'
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -45,6 +46,26 @@ const SUBJECTS = {
   combined_science_001: {
     name: 'Combined Science',
     description: 'GCSE Combined Science',
+    zoomLink: ''
+  },
+  triple_science_001: {
+    name: 'Triple Science',
+    description: 'GCSE Triple Science (Biology, Chemistry, Physics)',
+    zoomLink: ''
+  },
+  biology_001: {
+    name: 'Biology',
+    description: 'GCSE Biology',
+    zoomLink: ''
+  },
+  chemistry_001: {
+    name: 'Chemistry',
+    description: 'GCSE Chemistry',
+    zoomLink: ''
+  },
+  physics_001: {
+    name: 'Physics',
+    description: 'GCSE Physics',
     zoomLink: ''
   },
   english_lang_001: {
@@ -84,6 +105,9 @@ const parseArgs = () => {
     } else if (arg === '--school-year') {
       parsed.schoolYear = next
       i += 1
+    } else if (arg === '--tier') {
+      parsed.tier = next
+      i += 1
     } else if (arg === '--subjects') {
       parsed.subjectIds = String(next || '')
         .split(',')
@@ -95,6 +119,14 @@ const parseArgs = () => {
         parsed.hiddenTitleKeywords.push(next)
       }
       i += 1
+    } else if (arg === '--no-hide-title') {
+      parsed.noHideTitle = true
+    } else if (arg === '--hide-existing-recordings') {
+      parsed.hideExistingRecordings = true
+    } else if (arg === '--hide-existing-homeworks') {
+      parsed.hideExistingHomeworks = true
+    } else if (arg === '--hide-homework-guide') {
+      parsed.hideHomeworkGuide = true
     } else if (arg === '--admin-email') {
       parsed.adminEmail = next
       i += 1
@@ -159,15 +191,26 @@ const normalizeHiddenTitleKeywords = (keywords) => (
     .filter(Boolean)
 )
 
-const buildSubjectSettings = (subjectIds, existingSettings = {}) => {
-  const settings = { ...existingSettings }
+const normalizeTier = (tier) => {
+  const value = String(tier || '').trim().toLowerCase()
+  if (value === 'foundation') return 'Foundation'
+  if (value === 'higher') return 'Higher'
+  return ''
+}
+
+const buildSubjectSettings = (subjectIds, existingSettings = {}, options = {}) => {
+  const settings = {}
+  const explicitTier = normalizeTier(options.defaultTier)
 
   subjectIds.forEach((subjectId) => {
     const subject = SUBJECTS[subjectId] || {}
     const isEnglish = String(subject.name || subjectId).toLowerCase().includes('english')
+    const isMaths = String(subject.name || subjectId).toLowerCase().includes('math')
+      || String(subjectId).startsWith('maths_')
+    const current = existingSettings[subjectId] || {}
     settings[subjectId] = {
-      examBoard: settings[subjectId]?.examBoard || 'AQA',
-      tier: isEnglish ? null : (settings[subjectId]?.tier || 'Higher')
+      examBoard: current.examBoard || (isMaths ? 'Edexcel' : 'AQA'),
+      tier: isEnglish ? null : (explicitTier || current.tier || 'Higher')
     }
   })
 
@@ -186,12 +229,17 @@ const validateStudent = (student) => {
   if (student.password.length < 6) {
     throw new Error('Firebase passwords must be at least 6 characters long.')
   }
-  if (student.password.length > 8) {
-    throw new Error('Password must be 8 characters or fewer.')
-  }
 }
 
-const createOrUpdateWithAdminSdk = async (student, subjectIds, hiddenTitleKeywords) => {
+const createOrUpdateWithAdminSdk = async (
+  student,
+  subjectIds,
+  hiddenTitleKeywords,
+  hideExistingRecordings,
+  hideExistingHomeworks,
+  hideHomeworkGuide,
+  defaultTier
+) => {
   const serviceAccountPath = join(process.cwd(), 'serviceAccountKey.json')
   const serviceAccount = JSON.parse(readFileSync(serviceAccountPath, 'utf8'))
 
@@ -208,13 +256,17 @@ const createOrUpdateWithAdminSdk = async (student, subjectIds, hiddenTitleKeywor
       continue
     }
 
-    await db.collection('subjects').doc(subjectId).set(
-      {
-        ...subject,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp()
-      },
-      { merge: true }
-    )
+    const subjectRef = db.collection('subjects').doc(subjectId)
+    const subjectSnapshot = await subjectRef.get()
+    if (!subjectSnapshot.exists) {
+      await subjectRef.set(
+        {
+          ...subject,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      )
+    }
   }
 
   let userRecord
@@ -237,14 +289,28 @@ const createOrUpdateWithAdminSdk = async (student, subjectIds, hiddenTitleKeywor
     })
   }
 
-  const recordingsSnapshot = await db
-    .collection('recordings')
-    .where('subjectId', 'in', subjectIds)
-    .get()
+  const [recordingsSnapshot, studentRecordingsSnapshot] = await Promise.all([
+    db.collection('recordings').where('subjectId', 'in', subjectIds).get(),
+    db.collection('studentRecordings').where('studentId', '==', userRecord.uid).get()
+  ])
 
-  const hiddenRecordingIds = recordingsSnapshot.docs
-    .filter((recordingDoc) => titleMatchesHiddenKeyword(recordingDoc.data(), hiddenTitleKeywords))
+  const hiddenRecordingIds = [...recordingsSnapshot.docs, ...studentRecordingsSnapshot.docs]
+    .filter((recordingDoc) => (
+      hideExistingRecordings || titleMatchesHiddenKeyword(recordingDoc.data(), hiddenTitleKeywords)
+    ))
     .map((recordingDoc) => recordingDoc.id)
+
+  let hiddenHomeworkIds = []
+  if (hideExistingHomeworks) {
+    const [subjectHomeworksSnapshot, studentHomeworksSnapshot] = await Promise.all([
+      db.collection('homeworks').where('subjectId', 'in', subjectIds).get(),
+      db.collection('studentHomeworks').where('studentId', '==', userRecord.uid).get()
+    ])
+    hiddenHomeworkIds = Array.from(new Set([
+      ...subjectHomeworksSnapshot.docs.map((homeworkDoc) => homeworkDoc.id),
+      ...studentHomeworksSnapshot.docs.map((homeworkDoc) => homeworkDoc.id)
+    ]))
+  }
 
   const studentRef = db.collection('students').doc(userRecord.uid)
   const existingStudent = await studentRef.get()
@@ -259,9 +325,11 @@ const createOrUpdateWithAdminSdk = async (student, subjectIds, hiddenTitleKeywor
       schoolYear: student.schoolYear,
       ...(shouldSetSchoolYearAnchor ? { schoolYearSetAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
       subjects: subjectIds,
-      subjectSettings: buildSubjectSettings(subjectIds, existingData.subjectSettings),
+      subjectSettings: buildSubjectSettings(subjectIds, existingData.subjectSettings, { defaultTier }),
       hiddenRecordingIds,
       hiddenRecordingTitleKeywords: hiddenTitleKeywords,
+      ...(hideExistingHomeworks ? { hiddenHomeworkIds } : {}),
+      hideHomeworkGuide: Boolean(hideHomeworkGuide),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       ...(existingStudent.exists ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp() })
     },
@@ -270,11 +338,21 @@ const createOrUpdateWithAdminSdk = async (student, subjectIds, hiddenTitleKeywor
 
   return {
     uid: userRecord.uid,
-    hiddenRecordingIds
+    hiddenRecordingIds,
+    hiddenHomeworkIds
   }
 }
 
-const createOrUpdateWithClientSdk = async (student, subjectIds, hiddenTitleKeywords, adminCredentials) => {
+const createOrUpdateWithClientSdk = async (
+  student,
+  subjectIds,
+  hiddenTitleKeywords,
+  hideExistingRecordings,
+  hideExistingHomeworks,
+  hideHomeworkGuide,
+  adminCredentials,
+  defaultTier
+) => {
   const firebaseConfig = getFirebaseConfig()
   if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
     throw new Error('Firebase client config is missing. Check the .env file.')
@@ -298,14 +376,18 @@ const createOrUpdateWithClientSdk = async (student, subjectIds, hiddenTitleKeywo
         continue
       }
 
-      await setDoc(
-        doc(db, 'subjects', subjectId),
-        {
-          ...subject,
-          updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      )
+      const subjectRef = doc(db, 'subjects', subjectId)
+      const subjectSnapshot = await getDoc(subjectRef)
+      if (!subjectSnapshot.exists()) {
+        await setDoc(
+          subjectRef,
+          {
+            ...subject,
+            updatedAt: serverTimestamp()
+          },
+          { merge: true }
+        )
+      }
     }
 
     const studentAuth = getAuth(studentApp)
@@ -337,19 +419,42 @@ const createOrUpdateWithClientSdk = async (student, subjectIds, hiddenTitleKeywo
       }
     }
 
-    const recordingsSnapshot = await getDocs(
-      query(collection(db, 'recordings'), where('subjectId', 'in', subjectIds))
-    )
+    const [recordingsSnapshot, studentRecordingsSnapshot] = await Promise.all([
+      getDocs(query(collection(db, 'recordings'), where('subjectId', 'in', subjectIds))),
+      getDocs(query(collection(db, 'studentRecordings'), where('studentId', '==', studentUser.uid)))
+    ])
 
-    const hiddenRecordingIds = recordingsSnapshot.docs
-      .filter((recordingDoc) => titleMatchesHiddenKeyword(recordingDoc.data(), hiddenTitleKeywords))
+    const hiddenRecordingIds = [...recordingsSnapshot.docs, ...studentRecordingsSnapshot.docs]
+      .filter((recordingDoc) => (
+        hideExistingRecordings || titleMatchesHiddenKeyword(recordingDoc.data(), hiddenTitleKeywords)
+      ))
       .map((recordingDoc) => recordingDoc.id)
+
+    let hiddenHomeworkIds = []
+    if (hideExistingHomeworks) {
+      const [subjectHomeworksSnapshot, studentHomeworksSnapshot] = await Promise.all([
+        getDocs(query(collection(db, 'homeworks'), where('subjectId', 'in', subjectIds))),
+        getDocs(query(collection(db, 'studentHomeworks'), where('studentId', '==', studentUser.uid)))
+      ])
+      hiddenHomeworkIds = Array.from(new Set([
+        ...subjectHomeworksSnapshot.docs.map((homeworkDoc) => homeworkDoc.id),
+        ...studentHomeworksSnapshot.docs.map((homeworkDoc) => homeworkDoc.id)
+      ]))
+    }
 
     const studentRef = doc(db, 'students', studentUser.uid)
     const existingStudent = await getDoc(studentRef)
     const existingData = existingStudent.exists() ? existingStudent.data() : {}
     const shouldSetSchoolYearAnchor = !existingStudent.exists() ||
       existingData.schoolYear !== student.schoolYear
+
+    const existingSettings = existingData.subjectSettings || {}
+    const subjectSettings = buildSubjectSettings(subjectIds, existingSettings, { defaultTier })
+    Object.keys(existingSettings).forEach((subjectId) => {
+      if (!subjectIds.includes(subjectId)) {
+        subjectSettings[subjectId] = deleteField()
+      }
+    })
 
     await setDoc(
       studentRef,
@@ -359,9 +464,11 @@ const createOrUpdateWithClientSdk = async (student, subjectIds, hiddenTitleKeywo
         schoolYear: student.schoolYear,
         ...(shouldSetSchoolYearAnchor ? { schoolYearSetAt: serverTimestamp() } : {}),
         subjects: subjectIds,
-        subjectSettings: buildSubjectSettings(subjectIds, existingData.subjectSettings),
+        subjectSettings,
         hiddenRecordingIds,
         hiddenRecordingTitleKeywords: hiddenTitleKeywords,
+        ...(hideExistingHomeworks ? { hiddenHomeworkIds } : {}),
+        hideHomeworkGuide: Boolean(hideHomeworkGuide),
         updatedAt: serverTimestamp(),
         ...(existingStudent.exists() ? {} : { createdAt: serverTimestamp() })
       },
@@ -370,7 +477,8 @@ const createOrUpdateWithClientSdk = async (student, subjectIds, hiddenTitleKeywo
 
     return {
       uid: studentUser.uid,
-      hiddenRecordingIds
+      hiddenRecordingIds,
+      hiddenHomeworkIds
     }
   } finally {
     await Promise.all([
@@ -385,7 +493,9 @@ const main = async () => {
   const args = parseArgs()
   const subjectIds = args.subjectIds?.length ? args.subjectIds : DEFAULT_SUBJECT_IDS
   const hiddenTitleKeywords = normalizeHiddenTitleKeywords(
-    args.hiddenTitleKeywords.length ? args.hiddenTitleKeywords : DEFAULT_HIDDEN_TITLE_KEYWORDS
+    args.noHideTitle
+      ? []
+      : (args.hiddenTitleKeywords.length ? args.hiddenTitleKeywords : DEFAULT_HIDDEN_TITLE_KEYWORDS)
   )
   const student = {
     name: args.name || DEFAULT_STUDENT.name,
@@ -399,15 +509,27 @@ const main = async () => {
   const serviceAccountPath = join(process.cwd(), 'serviceAccountKey.json')
   const useAdminSdk = existsSync(serviceAccountPath)
   const result = useAdminSdk
-    ? await createOrUpdateWithAdminSdk(student, subjectIds, hiddenTitleKeywords)
+    ? await createOrUpdateWithAdminSdk(
+      student,
+      subjectIds,
+      hiddenTitleKeywords,
+      args.hideExistingRecordings,
+      args.hideExistingHomeworks,
+      args.hideHomeworkGuide,
+      args.tier
+    )
     : await createOrUpdateWithClientSdk(
       student,
       subjectIds,
       hiddenTitleKeywords,
+      args.hideExistingRecordings,
+      args.hideExistingHomeworks,
+      args.hideHomeworkGuide,
       {
         email: args.adminEmail || process.env.MYSCHOLA_ADMIN_EMAIL || 'admin@myschola.com',
         password: args.adminPassword || process.env.MYSCHOLA_ADMIN_PASSWORD || 'Admin123!'
-      }
+      },
+      args.tier
     )
 
   console.log('Student account ready')
@@ -415,9 +537,13 @@ const main = async () => {
   console.log(`Name: ${student.name}`)
   console.log(`Email: ${student.email}`)
   console.log(`Password: ${student.password}`)
+  console.log(`School year: ${student.schoolYear}`)
   console.log(`Subjects: ${subjectIds.join(', ')}`)
+  console.log(`Tier: ${normalizeTier(args.tier) || 'default Higher for tiered subjects'}`)
   console.log(`Hidden title keywords: ${hiddenTitleKeywords.join(', ') || 'none'}`)
   console.log(`Matching hidden recording IDs: ${result.hiddenRecordingIds.join(', ') || 'none found'}`)
+  console.log(`Hidden homework IDs: ${result.hiddenHomeworkIds.join(', ') || 'none found'}`)
+  console.log(`Homework guide hidden: ${Boolean(args.hideHomeworkGuide)}`)
 }
 
 main().catch((error) => {

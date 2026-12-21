@@ -1,9 +1,11 @@
 /* eslint-disable react/prop-types */
 import { useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import { ChevronDown, GraduationCap, Mail, Menu, MessageCircle, Phone, X } from 'lucide-react'
+import { ChevronDown, Mail, Menu, MessageCircle, X } from 'lucide-react'
 import { trackLeadWhatsApp } from '../utils/metaPixel'
-import { getCohortMonth } from '../utils/cohortMonth'
+import SiteFooter from '../components/SiteFooter'
+import BrandMark from '../components/BrandMark'
 
 const faqGroups = [
   {
@@ -12,7 +14,7 @@ const faqGroups = [
     items: [
       ['What can my child study with MySchola?', 'Our live GCSE teaching covers Maths, English Language, English Literature, Biology, Chemistry and Physics. Science support is available for both Combined Science and Triple Science routes.'],
       ['Which students are the lessons designed for?', 'The programme is built for GCSE students in Years 9, 10 and 11, with teaching adjusted to their stage and current confidence.'],
-      ['Which exam boards are covered?', 'English lessons follow AQA. Maths and Science lessons are available for AQA, Edexcel and OCR specifications.'],
+      ['Which exam boards are covered?', 'English lessons follow AQA. Maths lessons are for the Edexcel specification only. Science lessons are available for AQA, Edexcel and OCR specifications.'],
       ['Is the programme suitable for both Foundation and Higher tiers?', 'Yes. We support both tiers, adapting the focus and question practice to the student’s specification and current working level.'],
       ['What if our school is on a different topic right now?', 'That is not a problem. Schools do not all follow the same order, so our lessons follow a complete GCSE plan while still building the knowledge students need for their exams.'],
       ['Can you teach our English Literature set text?', 'Send us the exact text before enrolling and we will check it for you. Language skills transfer well, but Literature support depends on the text being studied.'],
@@ -109,11 +111,13 @@ function FAQItem({ question, answer, index, isOpen, onToggle }) {
         <span className="font-semibold text-slate-900">{question}</span>
         <ChevronDown className={`h-5 w-5 shrink-0 text-blue-600 transition-transform ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
-      {isOpen && (
-        <div id={answerId} role="region" aria-labelledby={questionId} className="border-t border-slate-100 px-5 pb-5 pt-4 leading-relaxed text-slate-600">
-          {answer}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div id={answerId} role="region" aria-labelledby={questionId} initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2, ease: 'easeOut' }} className="border-t border-slate-100 px-5 pb-5 pt-4 leading-relaxed text-slate-600">
+            {answer}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -121,20 +125,19 @@ function FAQItem({ question, answer, index, isOpen, onToggle }) {
 export default function FAQs() {
   const [openItem, setOpenItem] = useState('0-0')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const cohortMonth = getCohortMonth()
   let itemNumber = 0
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="public-page faq-page min-h-screen bg-slate-50 text-slate-900">
       <header>
-        <div className="w-full bg-[#0B3D91] py-3 px-4 text-center text-sm font-bold text-white shadow-md sm:text-base md:text-lg">
-          Join our {cohortMonth} cohort as soon as possible - spaces are running out!
+        <div className="cohort-banner">
+          Join our current GCSE tuition cohort - spaces are limited.
         </div>
-        <nav className="sticky top-0 z-50 bg-white shadow-sm" role="navigation" aria-label="Main navigation">
+        <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="grid h-16 grid-cols-[1fr_auto_1fr] items-center">
+            <div className="site-nav-inner">
               <Link to="/" className="flex items-center" aria-label="MySchola home">
-                <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
               </Link>
 
@@ -180,8 +183,8 @@ export default function FAQs() {
       <main id="main-content">
         <section className="bg-gradient-to-br from-blue-50 to-indigo-100 px-4 pb-16 pt-24 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-4xl text-center">
-            <p className="mb-3 text-sm font-bold uppercase tracking-[0.2em] text-blue-600">MySchola parent guide</p>
-            <h1 className="text-4xl font-extrabold tracking-tight text-gray-900 sm:text-5xl">Questions about GCSE tuition?</h1>
+            <p className="font-keyword mb-3 text-sm font-bold uppercase tracking-[0.2em] text-blue-600">MySchola parent guide</p>
+            <h1 className="text-4xl font-extrabold tracking-tight text-gray-900 sm:text-5xl">Questions about <span className="font-keyword text-blue-600">GCSE tuition?</span></h1>
             <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-gray-600">Find clear answers about our subjects, live lessons, student support, progress checks and subscriptions.</p>
           </div>
         </section>
@@ -196,7 +199,7 @@ export default function FAQs() {
           <div className="space-y-10">
             {faqGroups.map((group, groupIndex) => (
               <section key={group.title} aria-labelledby={`faq-group-${groupIndex}`}>
-                <h2 id={`faq-group-${groupIndex}`} className="text-2xl font-bold text-slate-900">{group.title}</h2>
+                <h2 id={`faq-group-${groupIndex}`} className="font-keyword text-2xl font-bold text-blue-800">{group.title}</h2>
                 <p className="mt-2 mb-4 text-slate-600">{group.intro}</p>
                 <div className="space-y-3">
                   {group.items.map(([question, answer], itemIndex) => {
@@ -211,13 +214,14 @@ export default function FAQs() {
         </section>
       </main>
 
-      <footer className="bg-gray-900 px-4 py-10 text-white sm:px-6 lg:px-8">
+      <SiteFooter />
+      <footer className="legacy-route-footer bg-gray-900 px-4 py-10 text-white sm:px-6 lg:px-8">
         <div className="mx-auto grid max-w-7xl gap-8 sm:grid-cols-3">
-          <div><div className="flex items-center"><GraduationCap className="h-7 w-7 text-blue-400" aria-hidden="true" /><span className="ml-2 text-xl font-bold">MySchola</span></div><p className="mt-3 text-sm text-gray-400">Expert GCSE tutoring for Years 9–11 via Zoom.</p></div>
+          <div><div className="flex items-center"><BrandMark className="h-7 w-7 rounded-lg" /><span className="ml-2 text-xl font-bold">MySchola</span></div><p className="mt-3 text-sm text-gray-400">Expert GCSE tutoring for Years 9–11 via Zoom.</p></div>
           <div><h2 className="font-semibold">Explore</h2><div className="mt-3 flex flex-col gap-2 text-sm text-gray-400"><Link to="/courses" className="hover:text-white">GCSE courses</Link><Link to="/package" className="hover:text-white">Tuition packages</Link><Link to="/timetable" className="hover:text-white">Lesson timetable</Link></div></div>
-          <div><h2 className="font-semibold">Talk to us</h2><div className="mt-3 flex flex-col gap-2 text-sm text-gray-400"><a href="mailto:myscholauk@gmail.com" className="inline-flex items-center gap-2 hover:text-white"><Mail className="h-4 w-4" aria-hidden="true" />myscholauk@gmail.com</a><a href="tel:+447344193804" className="inline-flex items-center gap-2 hover:text-white"><Phone className="h-4 w-4" aria-hidden="true" />+44 7344 193804</a><a href="https://wa.me/447344193804" target="_blank" rel="noopener noreferrer" onClick={trackLeadWhatsApp} className="inline-flex items-center gap-2 text-green-400 hover:text-green-300"><MessageCircle className="h-4 w-4" aria-hidden="true" />WhatsApp support</a></div></div>
+          <div><h2 className="font-semibold">Talk to us</h2><div className="mt-3 flex flex-col gap-2 text-sm text-gray-400"><a href="mailto:contact@myschola.uk" className="inline-flex items-center gap-2 hover:text-white"><Mail className="h-4 w-4" aria-hidden="true" />contact@myschola.uk</a><a href="https://wa.me/447344193804" target="_blank" rel="noopener noreferrer" onClick={trackLeadWhatsApp} className="inline-flex items-center gap-2 text-green-400 hover:text-green-300"><MessageCircle className="h-4 w-4" aria-hidden="true" />WhatsApp support</a></div></div>
         </div>
-        <p className="mx-auto mt-8 max-w-7xl border-t border-gray-800 pt-6 text-center text-sm text-gray-500">© {new Date().getFullYear()} MySchola. All rights reserved.</p>
+        <p className="mx-auto mt-8 max-w-7xl border-t border-gray-800 pt-6 text-center text-sm text-gray-500">© {new Date().getFullYear()} MySchola Limited. All rights reserved.</p>
       </footer>
     </div>
   )

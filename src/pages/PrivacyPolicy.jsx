@@ -15,7 +15,7 @@ export default function PrivacyPolicy() {
           <section><h2 className="text-2xl font-semibold text-gray-900">4. Session Recordings</h2><p className="mt-3">Lessons may be recorded for educational purposes and quality assurance. Recordings are stored securely and are available only to authorised people.</p></section>
           <section><h2 className="text-2xl font-semibold text-gray-900">5. Your Rights</h2><p className="mt-3">You can ask to access, update or delete your personal information. You can also request a copy of your data or withdraw consent where consent is the basis for processing.</p></section>
           <section><h2 className="text-2xl font-semibold text-gray-900">6. Children's Privacy</h2><p className="mt-3">We take children's privacy seriously and only collect information needed to provide our services. Our handling of children's data is designed to comply with UK GDPR and the Children's Code.</p></section>
-          <section><h2 className="text-2xl font-semibold text-gray-900">Contact</h2><p className="mt-3">For privacy questions, email myscholauk@gmail.com or contact MySchola on +44 7344 193804.</p></section>
+          <section><h2 className="text-2xl font-semibold text-gray-900">Contact</h2><p className="mt-3">For privacy questions, email contact@myschola.uk or contact MySchola on WhatsApp.</p></section>
         </div>
       </article>
     </main>

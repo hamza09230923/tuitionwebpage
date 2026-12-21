@@ -1,10 +1,14 @@
+import { groupLessons as scheduleData } from '../utils/groupLessons.js'
+/* eslint-disable react/prop-types */
 import { useState, useEffect } from 'react'
+import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
+import SiteFooter from '../components/SiteFooter'
 import { Link } from 'react-router-dom'
+import BrandMark from '../components/BrandMark'
 import { 
   Clock, 
   Calendar, 
   BookOpen, 
-  GraduationCap, 
   MessageCircle,
   Users,
   Sparkles,
@@ -41,6 +45,32 @@ const getLevelBadges = (level) => {
   return []
 }
 
+function InteractiveLessonButton({ children, className, ...props }) {
+  const pointerX = useMotionValue(0)
+  const pointerY = useMotionValue(0)
+  const rotateX = useSpring(useTransform(pointerY, [-1, 1], [3, -3]), { stiffness: 180, damping: 24 })
+  const rotateY = useSpring(useTransform(pointerX, [-1, 1], [-4, 4]), { stiffness: 180, damping: 24 })
+
+  const handlePointerMove = (event) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    pointerX.set((event.clientX - bounds.left) / bounds.width * 2 - 1)
+    pointerY.set((event.clientY - bounds.top) / bounds.height * 2 - 1)
+  }
+
+  return (
+    <motion.button
+      {...props}
+      className={className}
+      style={{ rotateX, rotateY, transformPerspective: 700 }}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={() => { pointerX.set(0); pointerY.set(0) }}
+      whileTap={{ scale: 0.98 }}
+    >
+      {children}
+    </motion.button>
+  )
+}
+
 const getTierLabel = (entry) => {
   const subject = String(entry?.subject || '').toLowerCase()
   const normalizedLevel = String(entry?.level || '').toLowerCase()
@@ -65,112 +95,11 @@ const getTierLabel = (entry) => {
 }
 
 // September Timetable (Academic Year)
-const septemberScheduleData = [
-  {
-    day: 'Wednesday',
-    status: 'active',
-    subject: 'English Language',
-    time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation & Higher',
-    color: 'bg-red-500'
-  },
-  {
-    day: 'Wednesday',
-    status: 'active',
-    subject: 'Biology',
-    time: '7:15 PM - 8:15 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Higher Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Monday',
-    status: 'active',
-    subject: 'Mathematics',
-    time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation Tier',
-    color: 'bg-blue-500'
-  },
-  {
-    day: 'Monday',
-    status: 'active',
-    subject: 'Chemistry',
-    time: '7:15 PM - 8:15 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Tuesday',
-    status: 'active',
-    subject: 'Biology',
-    time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Tuesday',
-    status: 'active',
-    subject: 'Physics',
-    time: '7:15 PM - 8:15 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Thursday',
-    status: 'active',
-    subject: 'English Literature',
-    time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Foundation & Higher',
-    color: 'bg-red-500'
-  },
-  {
-    day: 'Friday',
-    status: 'active',
-    subject: 'Chemistry',
-    time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Higher Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Saturday',
-    status: 'active',
-    subject: 'Mathematics',
-    time: '10:00 AM - 11:00 AM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Higher Tier',
-    color: 'bg-blue-500'
-  },
-  {
-    day: 'Saturday',
-    status: 'active',
-    subject: 'Physics',
-    time: '2:00 PM - 3:00 PM',
-    board: 'AQA, Edexcel & OCR',
-    level: 'Higher Tier',
-    color: 'bg-green-500'
-  },
-  {
-    day: 'Sunday',
-    status: 'off',
-    subject: null,
-    time: null,
-    board: null
-  }
-]
-
 function Timetable() {
   const [selectedDay, setSelectedDay] = useState(null)
   const [announcement, setAnnouncement] = useState('')
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const scheduleType = 'september'
-  const scheduleData = septemberScheduleData
 
   // Get current day
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long' })
@@ -186,20 +115,10 @@ function Timetable() {
 
   const getDayEntries = (day) => scheduleData.filter(d => d.day === day && d.status === 'active')
 
-  const getTodaySchedule = () => {
-    const todayEntries = scheduleData.filter(d => d.day === today && d.status === 'active')
-    if (todayEntries.length === 0) {
-      return 'No classes today. Take a break!'
-    }
-    return `Today: ${todayEntries.map((entry) => {
-      const tierLabel = getTierLabel(entry)
-      const subjectLabel = tierLabel ? `${entry.subject} (${tierLabel})` : entry.subject
-      return `${subjectLabel} at ${entry.time}`
-    }).join('; ')}`
-  }
+  const todayEntries = getDayEntries(today)
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50">
+    <div className="public-page timetable-page min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50">
       {/* Skip Link for Accessibility */}
       <a 
         href="#main-content" 
@@ -219,7 +138,7 @@ function Timetable() {
       </div>
 
       {/* Cohort Banner */}
-      <div className="w-full bg-[#0B3D91] text-white text-center text-sm sm:text-base md:text-lg font-bold py-3 px-4 shadow-md">
+      <div className="cohort-banner">
         <span className="inline-flex items-center gap-2 animate-pulse">
           <span className="relative flex h-3 w-3">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
@@ -230,11 +149,11 @@ function Timetable() {
       </div>
 
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-white shadow-sm" role="navigation" aria-label="Main navigation">
+      <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center h-16">
+          <div className="site-nav-inner">
             <div className="flex items-center">
-              <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <BrandMark className="h-8 w-8 rounded-lg" />
               <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
             </div>
 
@@ -323,7 +242,7 @@ function Timetable() {
         <div className="text-center mb-8">
           <div className="inline-flex items-center gap-2 px-4 py-2 bg-blue-100 rounded-full mb-4">
             <Sparkles className="h-4 w-4 text-blue-600" />
-            <span className="text-sm font-semibold text-blue-700">Weekly Live Lesson Schedule</span>
+            <span className="font-keyword text-sm font-semibold text-blue-700">Weekly Live Lesson Schedule</span>
           </div>
           <h2 className="text-3xl sm:text-4xl font-bold text-slate-900 mb-3">
             Your GCSE Learning Timetable
@@ -332,7 +251,7 @@ function Timetable() {
             Structured live sessions for Year 9-11 students. Click any lesson to see details.
           </p>
 
-          <p className="mt-6 text-base font-semibold text-blue-700">
+          <p className="font-keyword mt-6 text-base font-semibold text-blue-700">
             {scheduleMeta.september.label}
           </p>
         </div>
@@ -349,9 +268,23 @@ function Timetable() {
               Today - {today}
             </span>
           </div>
-          <p className="text-xl font-semibold">
-            {getTodaySchedule()}
-          </p>
+          {todayEntries.length > 0 ? (
+            <div className="text-xl font-semibold leading-snug">
+              <p className="mb-1">Today:</p>
+              {todayEntries.map((entry) => {
+                const tierLabel = getTierLabel(entry)
+                const subjectLabel = tierLabel ? `${entry.subject} (${tierLabel})` : entry.subject
+
+                return (
+                  <p key={`${entry.subject}-${entry.time}`}>
+                    {subjectLabel} at {entry.time}
+                  </p>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="text-xl font-semibold leading-snug">No classes today. Take a break!</p>
+          )}
         </div>
 
         {/* Weekly Calendar */}
@@ -413,7 +346,7 @@ function Timetable() {
                       {entries.length > 0 ? (
                         <div className="space-y-2">
                           {entries.map((entry) => (
-                            <button
+                            <InteractiveLessonButton
                               key={`${entry.day}-${entry.subject}-${entry.time}`}
                               onClick={() => handleDayClick(entry)}
                               className={`w-full rounded-lg px-2.5 py-2 text-left text-white shadow-sm transition hover:brightness-95 focus:outline-none focus:ring-4 focus:ring-blue-300 ${entry.color} ${
@@ -442,7 +375,7 @@ function Timetable() {
                                 <Clock className="h-3.5 w-3.5 shrink-0" />
                                 {formatTimeRange(entry.time)}
                               </span>
-                            </button>
+                            </InteractiveLessonButton>
                           ))}
                         </div>
                       ) : (
@@ -541,12 +474,13 @@ function Timetable() {
       </main>
 
       {/* Footer */}
-      <footer className="bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
+      <SiteFooter />
+      <footer className="legacy-route-footer bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
         <div className="max-w-7xl mx-auto">
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>
@@ -572,7 +506,6 @@ function Timetable() {
               <h4 className="font-semibold mb-4">Contact</h4>
               <ul className="space-y-2 text-gray-400" role="list">
                 <li><a href="mailto:support@myschola.uk" className="hover:text-white transition">support@myschola.uk</a></li>
-                <li><a href="tel:+447344193804" className="hover:text-white transition">+44 7344 193804</a></li>
                 <li>
                   <a
                     href="https://wa.me/447344193804"
@@ -588,7 +521,7 @@ function Timetable() {
             </div>
           </div>
           <div className="border-t border-gray-800 pt-8 text-center text-gray-400">
-            <p>&copy; {new Date().getFullYear()} MySchola. All rights reserved. Tutoring for Years 9-11.</p>
+            <p>&copy; {new Date().getFullYear()} MySchola Limited. All rights reserved. Tutoring for Years 9-11.</p>
           </div>
         </div>
       </footer>
@@ -598,7 +531,7 @@ function Timetable() {
         href="https://wa.me/447344193804"
         target="_blank"
         rel="noopener noreferrer"
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
+        className="floating-whatsapp fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
         aria-label="Contact us on WhatsApp"
       >
         <MessageCircle className="h-5 w-5 sm:h-6 sm:w-6" />

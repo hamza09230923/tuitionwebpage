@@ -1,3 +1,5 @@
+import { getClassMaterials } from '../api/functionsClient'
+import { groupLabel } from '../../functions/course.mjs'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { 
@@ -15,13 +17,17 @@ import {
   History,
   Languages,
   Atom,
-  GraduationCap
+  GraduationCap,
+  Download
 } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
 import { getStudentSubjectIds, isTutorialStudent } from '../utils/studentAccess'
-import { getCanonicalSubjectName } from '../utils/subjectMetadata'
+import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
+import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
+import { getClassTime, getStudentExamBoard, resolveStudentZoomLink } from '../utils/classGroups'
+import { getAqaTopicTracker } from '../utils/resourceTopics'
 
 // Function to get subject icon based on subject name
 const getSubjectIcon = (subjectName) => {
@@ -73,6 +79,8 @@ const getSubjectColor = (subjectName) => {
   }
 }
 
+const isEnglishLiteratureSubject = (subject) => getCanonicalSubjectName(subject) === 'English Literature'
+
 const ACCESS_STORAGE_KEY = 'subjectAccess'
 
 const readAccessList = () => {
@@ -91,22 +99,10 @@ const writeAccessList = (list) => {
 
 const getSubjectPin = (subject) => subject?.pin || subject?.accessPin || ''
 const SCIENCE_SUBJECTS = ['biology', 'chemistry', 'physics']
-const BIOLOGY_CHEMISTRY_CRASH_COURSE_ZOOM_LINK = 'https://us06web.zoom.us/s/81775136769?pwd=VxunmI72c7rCcPotVtzobCSZuuAESW.1#success'
-const FOUNDATION_TIER_ZOOM_LINKS = {
-  biology: 'https://us06web.zoom.us/j/89459404457',
-  chemistry: 'https://us06web.zoom.us/j/87681117103',
-  physics: 'https://us06web.zoom.us/j/89595206121',
-  maths: 'https://us06web.zoom.us/j/86423040533'
-}
 const NEW_RECORDING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 
 const normalizeSubjectName = (subjectName) => String(subjectName || '').toLowerCase()
 const normalizeSubjectId = (subjectId) => String(subjectId || '').toLowerCase()
-const isCrashCourseSubject = (subject) => {
-  const id = normalizeSubjectId(subject?.id)
-  const name = normalizeSubjectName(subject?.name)
-  return id.includes('crash') || name.includes('crash')
-}
 
 const isStandaloneScienceSubject = (subject) => {
   const id = normalizeSubjectId(subject?.id)
@@ -120,58 +116,7 @@ const isStandaloneScienceSubject = (subject) => {
   ) && !isCrashCourseSubject(subject)
 }
 
-const getSubjectBaseKey = (subjectOrId) => {
-  if (typeof subjectOrId === 'string') {
-    const id = normalizeSubjectId(subjectOrId)
-
-    if (id.startsWith('biology_') || id === 'biology') {
-      return 'biology'
-    }
-    if (id.startsWith('chemistry_') || id === 'chemistry') {
-      return 'chemistry'
-    }
-    if (id.startsWith('physics_') || id === 'physics') {
-      return 'physics'
-    }
-
-    return id
-  }
-
-  const id = normalizeSubjectId(subjectOrId?.id)
-  const name = normalizeSubjectName(subjectOrId?.name)
-
-  if (id.startsWith('biology_') || name.includes('biology')) {
-    return 'biology'
-  }
-  if (id.startsWith('chemistry_') || name.includes('chemistry')) {
-    return 'chemistry'
-  }
-  if (id.startsWith('physics_') || name.includes('physics')) {
-    return 'physics'
-  }
-
-  return id || name
-}
-
 const getScienceCardTitle = (key) => key.charAt(0).toUpperCase() + key.slice(1)
-
-const isEnglishSubject = (subject) => {
-  const name = normalizeSubjectName(subject?.name)
-  const id = normalizeSubjectId(subject?.id)
-
-  return name.includes('english') || id.startsWith('english_lang') || id.startsWith('english_lit')
-}
-
-const getTieredSubjectKey = (subject) => {
-  const baseKey = getSubjectBaseKey(subject)
-  if (SCIENCE_SUBJECTS.includes(baseKey)) {
-    return baseKey
-  }
-
-  const name = normalizeSubjectName(subject?.name)
-  const id = normalizeSubjectId(subject?.id)
-  return name.includes('math') || name.includes('maths') || id.startsWith('maths') ? 'maths' : null
-}
 
 const renderZoomJoinButton = (zoomLink, displayName, tierLabel = '') => (
   <a
@@ -186,70 +131,41 @@ const renderZoomJoinButton = (zoomLink, displayName, tierLabel = '') => (
   </a>
 )
 
-const renderSubjectZoomActions = (subject, displayName) => {
-  const zoomLink = subject.zoomLink || ''
-  const tieredSubjectKey = getTieredSubjectKey(subject)
-  const foundationLink = tieredSubjectKey ? FOUNDATION_TIER_ZOOM_LINKS[tieredSubjectKey] : ''
+const renderSubjectZoomActions = (subject, displayName, student) => {
+  const { link, tierLabel, needsTier } = resolveStudentZoomLink(subject, student)
 
-  if (!zoomLink && !foundationLink) {
-    return null
-  }
-
-  if (!tieredSubjectKey || isEnglishSubject(subject)) {
+  if (needsTier) {
     return (
-      <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm">
-        <p className="font-medium text-blue-900">Zoom meeting link</p>
-        <a
-          href={zoomLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-1 block break-all font-medium text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900"
-        >
-          {zoomLink}
-        </a>
-        <div className="mt-2">
-          {renderZoomJoinButton(zoomLink, displayName)}
-        </div>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        Your course tier has not been set yet. Please contact MySchola support.
       </div>
     )
+  }
+
+  if (!link) {
+    return null
   }
 
   return (
     <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm">
       <p className="font-medium text-blue-900">Zoom meeting link</p>
-      <div className="mt-2 space-y-2">
-        {zoomLink && (
-          <div>
-            <span className="inline-flex rounded-full bg-yellow-300 px-2 py-0.5 text-[11px] font-semibold text-slate-900">
-              Higher Tier
-            </span>
-            <a
-              href={zoomLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 block break-all font-medium text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900"
-            >
-              {zoomLink}
-            </a>
-          </div>
-        )}
-        <div>
-          <span className="inline-flex rounded-full border border-red-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700">
-            Foundation Tier
+      {tierLabel && (
+        <div className="mt-2">
+          <span className="inline-flex rounded-full bg-yellow-300 px-2 py-0.5 text-[11px] font-semibold text-slate-900">
+            {tierLabel}
           </span>
-          <a
-            href={foundationLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-1 block break-all font-medium text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900"
-          >
-            {foundationLink}
-          </a>
         </div>
-      </div>
-      <div className="mt-2 space-y-1.5">
-        {zoomLink && renderZoomJoinButton(zoomLink, displayName, 'Higher Tier')}
-        {renderZoomJoinButton(foundationLink, displayName, 'Foundation Tier')}
+      )}
+      <a
+        href={link}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-1 block break-all font-medium text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-900"
+      >
+        {link}
+      </a>
+      <div className="mt-2">
+        {renderZoomJoinButton(link, displayName, tierLabel)}
       </div>
     </div>
   )
@@ -266,6 +182,11 @@ const getDateFromFirestoreValue = (value) => {
 
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? null : date
+}
+
+const getCalendarDateFromFirestoreValue = (value) => {
+  const date = getDateFromFirestoreValue(value)
+  return date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : null
 }
 
 const getHiddenIds = (studentData, fieldName) => {
@@ -287,12 +208,26 @@ const isItemHiddenForStudent = (item, studentData, idFieldName, titleFieldName) 
   }
 
   const title = String(item.title || '').toLowerCase()
-  return title
-    ? getHiddenTitleKeywords(studentData, titleFieldName).some((keyword) => title.includes(keyword))
-    : false
+  if (title && getHiddenTitleKeywords(studentData, titleFieldName).some((keyword) => title.includes(keyword))) {
+    return true
+  }
+
+  if (studentData?.hideMaterialsBeforeRegistration) {
+    const registrationDate = getCalendarDateFromFirestoreValue(studentData.createdAt)
+    const materialDate = idFieldName === 'hiddenHomeworkIds'
+      ? getCalendarDateFromFirestoreValue(item.dueDate) ||
+        getCalendarDateFromFirestoreValue(item.date) ||
+        getCalendarDateFromFirestoreValue(item.createdAt) ||
+        getCalendarDateFromFirestoreValue(item.uploadedAt)
+      : getCalendarDateFromFirestoreValue(item.date) ||
+        getCalendarDateFromFirestoreValue(item.createdAt) ||
+        getCalendarDateFromFirestoreValue(item.uploadedAt)
+    if (registrationDate && materialDate && materialDate < registrationDate) return true
+  }
+
+  return false
 }
 
-const isApprovedItem = (item) => !('approvalStatus' in item) || item.approvalStatus === 'approved'
 
 const getSoonestAssignment = (assignments) => (
   assignments
@@ -349,40 +284,9 @@ const loadDashboardOverview = async (uid, studentData, subjectIds) => {
   )
 
   const overviewData = await Promise.all(subjectIds.map(async (subjectId) => {
-    const [
-      subjectHomeworksSnapshot,
-      studentHomeworksSnapshot,
-      subjectRecordingsSnapshot,
-      studentRecordingsSnapshot
-    ] = await Promise.all([
-      getDocs(query(collection(db, 'homeworks'), where('subjectId', '==', subjectId))).catch(() => ({ docs: [] })),
-      getDocs(query(
-        collection(db, 'studentHomeworks'),
-        where('subjectId', '==', subjectId),
-        where('studentId', '==', uid)
-      )).catch(() => ({ docs: [] })),
-      getDocs(query(collection(db, 'recordings'), where('subjectId', '==', subjectId))).catch(() => ({ docs: [] })),
-      getDocs(query(
-        collection(db, 'studentRecordings'),
-        where('subjectId', '==', subjectId),
-        where('studentId', '==', uid)
-      )).catch(() => ({ docs: [] }))
-    ])
-
-    const homeworks = [
-      ...subjectHomeworksSnapshot.docs.map((homeworkDoc) => ({
-        id: homeworkDoc.id,
-        sourceCollection: 'homeworks',
-        subjectId,
-        ...homeworkDoc.data()
-      })),
-      ...studentHomeworksSnapshot.docs.map((homeworkDoc) => ({
-        id: homeworkDoc.id,
-        sourceCollection: 'studentHomeworks',
-        subjectId,
-        ...homeworkDoc.data()
-      }))
-    ].filter((homework) => (
+    const materials = await getClassMaterials(subjectId, 'homework', 'recording')
+    const homeworks = materials.homework.filter((homework) => (
+      matchesStudentMaterialRoute(homework, studentData) &&
       !submittedHomeworkIds.has(String(homework.id)) &&
       !isItemHiddenForStudent(
         homework,
@@ -392,21 +296,9 @@ const loadDashboardOverview = async (uid, studentData, subjectIds) => {
       )
     ))
 
-    const recordings = [
-      ...subjectRecordingsSnapshot.docs.map((recordingDoc) => ({
-        id: recordingDoc.id,
-        sourceCollection: 'recordings',
-        subjectId,
-        ...recordingDoc.data()
-      })),
-      ...studentRecordingsSnapshot.docs.map((recordingDoc) => ({
-        id: recordingDoc.id,
-        sourceCollection: 'studentRecordings',
-        subjectId,
-        ...recordingDoc.data()
-      }))
-    ].filter((recording) => (
-      isApprovedItem(recording) &&
+    const recordings = materials.recording.filter((recording) => (
+      matchesStudentMaterialRoute(recording, studentData) &&
+      recording.approvalStatus === 'approved' &&
       !isItemHiddenForStudent(
         recording,
         studentData,
@@ -551,12 +443,12 @@ function StudentDashboard() {
         setTutorialAccess(isTutorialStudent(studentData))
         setDebugInfo(null)
         const studentSubjectIds = getStudentSubjectIds(studentData)
-        const dashboardOverview = await loadDashboardOverview(user.uid, studentData, studentSubjectIds)
-        setOverview(dashboardOverview)
-
-        // Debug: Log student data
-        console.log('Student data:', studentData)
-        console.log('Student subjects array:', studentSubjectIds)
+        try {
+          setOverview(await loadDashboardOverview(user.uid, studentData, studentSubjectIds))
+        } catch {
+          // Personal details and enrolled subjects remain usable during a materials outage.
+          setOverview({ unavailable: true })
+        }
 
         // Get enrolled subjects with better error handling
         if (studentSubjectIds.length > 0) {
@@ -680,16 +572,6 @@ function StudentDashboard() {
     !scienceSubjectIds.has(subject.id) && 
     !crashCourseSubjectIds.has(subject.id)
   )
-  const assignedSubjectIds = getStudentSubjectIds(student)
-  const scienceAccessKeys = new Set(
-    assignedSubjectIds
-      .map((subjectId) => getSubjectBaseKey(subjectId))
-      .filter((key) => SCIENCE_SUBJECTS.includes(key))
-  )
-  const hasBiologyChemistryCrashCourse =
-    scienceAccessKeys.has('biology') &&
-    scienceAccessKeys.has('chemistry') &&
-    !scienceAccessKeys.has('physics')
   const studentYearLabel = getStudentYearLabel(student)
   const overviewCards = [
     {
@@ -725,6 +607,8 @@ function StudentDashboard() {
     const sourceLabel = options.sourceLabel || null
     const SubjectIcon = getSubjectIcon(displayName)
     const subjectColor = getSubjectColor(displayName)
+    const timetable = getClassTime(subject, student?.subjectSettings?.[subject.id])
+    const tracker = getAqaTopicTracker({ ...subject, name: displayName }, student?.subjectSettings?.[subject.id]?.examBoard || '')
 
     return (
       <article
@@ -740,6 +624,7 @@ function StudentDashboard() {
             <h3 className="text-xl font-semibold text-gray-900">
               {displayName}
             </h3>
+            {timetable && <p className="text-sm font-medium text-indigo-700">{timetable}</p>}
             {sourceLabel && sourceLabel !== displayName && (
               <p className="text-sm text-gray-500">
                 Uses content from {sourceLabel}
@@ -751,7 +636,7 @@ function StudentDashboard() {
         <div className="space-y-3">
           {isUnlocked(subject) ? (
             <>
-              {renderSubjectZoomActions(subject, displayName)}
+               {renderSubjectZoomActions(subject, displayName, student)}
 
               <div className="grid grid-cols-2 gap-2">
                 <Link
@@ -782,6 +667,29 @@ function StudentDashboard() {
                   Revision Resources
                 </Link>
               </div>
+
+              {tracker && (
+                <a
+                  href={`${import.meta.env.BASE_URL}topic-trackers/${tracker.fileName}`}
+                  download
+                  className="flex items-center justify-center gap-2 rounded-lg border border-purple-200 px-4 py-2 font-medium text-purple-700 transition hover:bg-purple-50 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2"
+                  aria-label={`Download ${tracker.name} topic tracker as an Excel spreadsheet`}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  {tracker.name} Topic Tracker
+                </a>
+              )}
+
+              {isEnglishLiteratureSubject(subject) && (
+                <Link
+                  to={`/app/subject/${subject.id}/books`}
+                  className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 font-medium text-blue-800 transition hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                  aria-label="Open Books for English Literature"
+                >
+                  <BookMarked className="h-4 w-4" aria-hidden="true" />
+                  Books
+                </Link>
+              )}
             </>
           ) : (
             <div className="space-y-3">
@@ -910,8 +818,11 @@ function StudentDashboard() {
               Dashboard Overview
             </h2>
           </div>
+          {overview.unavailable && <p role="status" className="rounded-xl bg-amber-50 p-4 text-amber-900">
+            Homework and recording counts are temporarily unavailable. Refresh to try again.
+          </p>}
           <div className="grid gap-4 md:grid-cols-2">
-            {overviewCards.map((card) => {
+            {!overview.unavailable && overviewCards.map((card) => {
               const OverviewIcon = card.icon
               return (
                 <button
@@ -972,6 +883,42 @@ function StudentDashboard() {
           )}
         </section>
 
+        <details className="mb-8 rounded-2xl border border-blue-100 bg-white shadow-sm">
+          <summary className="cursor-pointer rounded-2xl px-5 py-4 text-lg font-bold text-blue-900 focus-visible:outline-blue-600">
+            My academic profile
+          </summary>
+          <div className="px-5 pb-5">
+            <p className="mb-4 text-sm text-gray-600">
+              {[student?.name || student?.displayName, studentYearLabel].filter(Boolean).join(' · ')}
+            </p>
+            {!subjects.length && <p className="text-gray-600">No subjects assigned yet.</p>}
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {subjects.map(subject => {
+                const info = student?.subjectSettings?.[subject.id] || {}
+                const assignedTexts = info.texts || info.text || info.literatureTexts || info.setTexts || info.books
+                const fields = [
+                  ['Class', groupLabel(info.classGroup)],
+                  ['Exam board', getStudentExamBoard(info)],
+                  ['Tier', !subject.id.startsWith('english_') && info.tier],
+                  ['Working grade', info.grade || 'Not set'],
+                  ['Texts', assignedTexts], ['Poetry', info.poems || info.anthology],
+                  ['Timetable', getClassTime(subject, info)]
+                ]
+                return <article key={subject.id} className="min-w-0 rounded-xl bg-blue-50/60 p-4">
+                  <h3 className="mb-3 font-semibold text-blue-950">{getCanonicalSubjectName(subject)}</h3>
+                  <dl className="space-y-2 text-sm">
+                    {fields.filter(([, value]) => value).map(([label, value]) =>
+                      <div key={label} className="flex flex-wrap justify-between gap-x-3">
+                        <dt className="text-gray-600">{label}</dt>
+                        <dd className="min-w-0 break-words font-medium text-gray-900">{Array.isArray(value) ? value.join(', ') : value}</dd>
+                      </div>)}
+                  </dl>
+                </article>
+              })}
+            </div>
+          </div>
+        </details>
+
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">Your Subjects</h2>
           <p className="text-gray-600">
@@ -994,56 +941,6 @@ function StudentDashboard() {
               Please check the browser console for details.
             </p>
           </div>
-        )}
-
-        {hasBiologyChemistryCrashCourse && (
-          <section
-            className="mb-8 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-teal-50 p-6 shadow-sm"
-            aria-labelledby="crash-course-heading"
-          >
-            <div className="flex items-start gap-4">
-              <div className="rounded-xl bg-emerald-600 p-3 text-white">
-                <FlaskConical className="h-6 w-6" aria-hidden="true" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">
-                  Crash Course
-                </p>
-                <h3 id="crash-course-heading" className="text-xl font-semibold text-gray-900 mt-1">
-                  Biology and Chemistry
-                </h3>
-                <p className="text-gray-700 mt-2">
-                  Your crash course runs on <span className="font-semibold">Sunday from 5:00 PM to 7:00 PM</span>.
-                </p>
-                <a
-                  href={BIOLOGY_CHEMISTRY_CRASH_COURSE_ZOOM_LINK}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 transition"
-                >
-                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                  Join Your Lesson
-                </a>
-                <p className="mt-3 text-sm text-emerald-800 break-all">
-                  Zoom link:{' '}
-                  <a
-                    href={BIOLOGY_CHEMISTRY_CRASH_COURSE_ZOOM_LINK}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium underline hover:text-emerald-900"
-                  >
-                    {BIOLOGY_CHEMISTRY_CRASH_COURSE_ZOOM_LINK}
-                  </a>
-                </p>
-                <p className="mt-2 text-sm text-emerald-800">
-                  Meeting ID: <span className="font-medium">817 7513 6769</span>
-                </p>
-                <p className="mt-1 text-sm text-emerald-800">
-                  Passcode: <span className="font-medium">119761</span>
-                </p>
-              </div>
-            </div>
-          </section>
         )}
 
         {subjects.length === 0 ? (
@@ -1103,26 +1000,6 @@ function StudentDashboard() {
                       sourceLabel: card.sourceLabel
                     })
                   ))}
-                </div>
-              </section>
-            )}
-
-            {crashCourseSubjects.length > 0 && (
-              <section>
-                <div className="mb-4">
-                  <h3 className="text-xl font-semibold text-gray-900">Crash Courses</h3>
-                  <p className="text-sm text-gray-600">
-                    Intensive exam preparation courses
-                  </p>
-                </div>
-                <div
-                  className="grid gap-6 md:grid-cols-2 lg:grid-cols-3"
-                  role="list"
-                  aria-label="Crash course subjects"
-                >
-                  {crashCourseSubjects.map((subject) => renderSubjectCard(subject, {
-                    displayName: subject.name || 'Crash Course'
-                  }))}
                 </div>
               </section>
             )}

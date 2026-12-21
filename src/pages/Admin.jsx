@@ -1,11 +1,25 @@
+import { courseFromKey, courseKey, groupLabel, yearMatches } from '../../functions/course.mjs'
+import SchoolAdmin from '../components/SchoolAdmin'
+import BrandMark from '../components/BrandMark'
+import TutorPanel from '../components/TutorPanel'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, ChevronDown, ChevronUp, Folder } from 'lucide-react'
+import { Video, FileText, BookOpen, Save, CheckCircle, Trash2, Download, Clock, ExternalLink, Users, LogOut, ClipboardCheck, Library, Layers, ChevronDown, ChevronUp, Folder, Search, XCircle } from 'lucide-react'
 import { auth, db } from '../firebase'
 import { onAuthStateChanged } from 'firebase/auth'
-import { arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, orderBy, deleteDoc } from 'firebase/firestore'
-import { createHidriveUpload } from '../api/functionsClient'
-import { getCanonicalSubjectName } from '../utils/subjectMetadata'
+import { onSnapshot, addDoc, arrayRemove, arrayUnion, collection, getDocs, serverTimestamp, doc, getDoc, updateDoc, query, where, deleteDoc, writeBatch } from 'firebase/firestore'
+import { getClassMaterials, createR2AdminUpload, createRecording, createHomework, createResource, getR2DownloadUrl, getTeacherClassRoster } from '../api/functionsClient'
+import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
+import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
+import { openR2Material } from '../utils/r2MaterialAccess'
+import { getAqaResourceTopics, resourceTitleWithTopic, RESOURCE_TYPES } from '../utils/resourceTopics'
+import {
+  getClassTime,
+  buildClassGroupRecords,
+  buildStudentClassLists,
+  normalizeTierLabel,
+  resolveClassZoomLink
+} from '../utils/classGroups'
 
 const getStudentDisplayName = (student) => (
   student?.displayName || student?.name || student?.studentName || student?.email || student?.id || 'Unknown student'
@@ -16,10 +30,221 @@ const getRecordingDeleteKey = (recordingId, collectionName = 'recordings') => `$
 const getHomeworkCollection = (homework) => homework?.sourceCollection || 'homeworks'
 const getHomeworkDeleteKey = (homeworkId, collectionName = 'homeworks') => `${collectionName}:${homeworkId}`
 const getSubjectOptionLabel = (subject) => `${getCanonicalSubjectName(subject)} (${subject.id})`
+const getLockedExamBoard = (subject) => {
+  const id = String(subject?.id || '').toLowerCase()
+  const name = String(subject?.name || '').toLowerCase()
+  if (name.includes('english') || id.startsWith('english_')) return 'AQA'
+  if (name.includes('math') || name.includes('maths') || id.startsWith('maths')) return 'Edexcel'
+  return ''
+}
+const isEnglishSubjectData = (subject) => {
+  const id = String(subject?.id || '').toLowerCase()
+  const name = String(subject?.name || '').toLowerCase()
+  return name.includes('english') || id.startsWith('english_')
+}
+const normalizeAcademicRouteValue = (value) => String(value || '').trim().toLowerCase()
+const renderCourseTierBadge = (tier, subjectId, isMaterial = false) => {
+  const value = normalizeAcademicRouteValue(tier)
+  const isEnglish = /^english[_-]/.test(String(subjectId || '').toLowerCase())
+  const label = isEnglish || value === 'all-levels'
+    ? 'All levels'
+    : value === 'foundation'
+      ? 'Foundation'
+      : value === 'higher'
+        ? 'Higher'
+        : isMaterial && !value ? 'Shared / no tier' : 'Tier not set'
+  const styles = label === 'Foundation'
+    ? 'bg-amber-100 text-amber-900 ring-amber-200'
+    : label === 'Higher'
+      ? 'bg-indigo-100 text-indigo-800 ring-indigo-200'
+      : 'bg-slate-100 text-slate-700 ring-slate-200'
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${styles}`}>{label}</span>
+}
+const getStudentCourseRestriction = (material, student) => {
+  if (matchesStudentMaterialRoute(material, student)) return ''
+  const settings = student?.subjectSettings?.[material.subjectId]
+  if ((settings?.classGroup || '') !== (material.classGroup || '')) return 'Different class / no access'
+  const tier = normalizeAcademicRouteValue(material.tier)
+  const studentTier = normalizeAcademicRouteValue(settings?.tier)
+  if (tier && tier !== 'all-levels' && studentTier && tier !== studentTier) return 'Different tier / no access'
+  const board = normalizeAcademicRouteValue(material.examBoard)
+  const studentBoard = normalizeAcademicRouteValue(settings?.examBoard)
+  if (board && studentBoard && board !== studentBoard) return 'Different exam board / no access'
+  return 'Course settings incomplete / no access'
+}
+const isStudentOnSelectedRoute = (student, subjectId, examBoard, tier) => {
+  const subjectIds = Array.isArray(student?.subjects) ? student.subjects : []
+  if (!subjectIds.includes(subjectId)) return false
+
+  const settings = student?.subjectSettings?.[subjectId]
+  return normalizeAcademicRouteValue(settings?.examBoard) === normalizeAcademicRouteValue(examBoard) &&
+    normalizeAcademicRouteValue(settings?.tier) === normalizeAcademicRouteValue(tier)
+}
 const getRecordingAccessKey = (recordingId, studentId, action) => `${action}:${recordingId}:${studentId}`
 const getHomeworkAccessKey = (homeworkId, studentId, action) => `${action}:${homeworkId}:${studentId}`
 const DEFAULT_UPLOAD_TIMEOUT_MS = 3 * 60 * 1000
 const RECORDING_UPLOAD_TIMEOUT_MS = 20 * 60 * 1000
+
+const TUTOR_HANDBOOK_FULL_SECTIONS = [
+  {
+    number: '01',
+    title: 'Tutor Responsibilities',
+    intro: 'MySchola tutors are responsible for delivering effective and engaging lessons that support student progress.',
+    bullets: [
+      'Preparing and delivering lessons',
+      'Supporting students with their understanding',
+      'Explaining concepts clearly',
+      'Adapting teaching based on student needs',
+      'Encouraging student participation',
+      'Helping students develop exam skills',
+      'Providing feedback and updates to the MySchola team',
+      'Uploading lesson recordings after every lesson'
+    ],
+    outro: 'Tutors are trusted as subject specialists and are encouraged to use their own teaching experience and methods.'
+  },
+  {
+    number: '02',
+    title: 'Before Every Lesson',
+    intro: 'Before every lesson, tutors should:',
+    numbered: [
+      'Review the cohort information before teaching.',
+      'Understand the exam board and specification being followed.',
+      'Prepare suitable lesson materials based on the topic and student needs.',
+      'Ensure Zoom and required resources are ready.',
+      'Join the lesson on time.'
+    ],
+    subheading: 'When students join',
+    bullets: [
+      'Accept students into the Zoom session.',
+      'Check attendance before starting the lesson.',
+      'Report any students who are missing to the MySchola admin team.'
+    ],
+    outro: 'The MySchola team will follow up with students or parents and take any necessary action.'
+  },
+  {
+    number: '03',
+    title: 'Lesson Delivery Expectations',
+    paragraphs: [
+      'At MySchola, we value each tutor’s teaching experience and approach.',
+      'Tutors are free to teach using the methods and lesson structures they are most comfortable with.'
+    ],
+    subheading: 'Tutors may use their own',
+    bullets: ['Teaching techniques', 'Lesson activities', 'Resources', 'Examples', 'Explanations'],
+    outro: 'Lessons should remain engaging, structured, focused on student progress and aligned with GCSE requirements. If tutors or MySchola co-founders have feedback regarding lessons, this will be discussed openly as a team. The purpose of feedback is to work together and continuously improve the learning experience for students.'
+  },
+  {
+    number: '04',
+    title: 'Creating a Positive Learning Environment',
+    intro: 'Tutors should create an environment where students feel comfortable learning and asking questions.',
+    subheading: 'Tutors should',
+    bullets: [
+      'Encourage students to participate',
+      'Be patient and supportive',
+      'Build student confidence',
+      'Explain mistakes clearly',
+      'Encourage independent thinking'
+    ],
+    outro: 'Every student has different confidence levels and learning styles. Tutors should support students accordingly.'
+  },
+  {
+    number: '05',
+    title: 'Subject & Exam Board Requirements',
+    intro: 'Tutors should ensure lessons match the correct GCSE requirements.',
+    subsections: [
+      { title: 'Maths', bullets: ['Edexcel GCSE Foundation', 'Edexcel GCSE Higher'], focus: ['Understanding methods', 'Problem-solving skills', 'Exam techniques', 'Applying knowledge to different question types'] },
+      { title: 'English', bullets: ['AQA GCSE English Language', 'GCSE Literature depending on student requirements'], focus: ['Reading analysis', 'Writing skills', 'Exam structure', 'Assessment objectives', 'Developing strong responses'], extra: 'For English Literature, focus on the specific text being studied, themes and characters, analysing quotations, exploring the writer’s methods and developing structured exam answers. Texts may differ, but the same core Literature techniques apply across all texts.' },
+      { title: 'Science', bullets: ['AQA', 'Edexcel', 'OCR'], focus: ['Scientific understanding', 'Exam questions', 'Required practicals', 'Key terminology'] }
+    ]
+  },
+  {
+    number: '06',
+    title: 'Homework Process',
+    paragraphs: [
+      'Homework is managed by the MySchola co-founder team.',
+      'Tutors do not directly assign homework.'
+    ],
+    subheading: 'Tutors should',
+    bullets: [
+      'Identify areas where students need additional practice',
+      'Recommend topics or question types',
+      'Inform the MySchola team about areas students need support with'
+    ],
+    outro: 'The MySchola team will review recommendations and assign suitable homework.',
+    callout: 'If students are struggling with algebraic equations, please inform the MySchola team so appropriate practice can be provided.'
+  },
+  {
+    number: '07',
+    title: 'Lesson Recordings',
+    intro: 'Lesson recordings are provided to students so they can review lessons and reinforce their learning.',
+    subheading: 'After every lesson, tutors must',
+    bullets: ['Upload the lesson recording', 'Use their MySchola tutor account login', 'Upload the recording to the correct cohort'],
+    outro: 'Tutors are responsible for ensuring recordings are uploaded after every session.'
+  },
+  {
+    number: '08',
+    title: 'Attendance Management',
+    intro: 'Attendance must be monitored during every lesson.',
+    bullets: ['Check which students are attending', 'Identify students who are absent', 'Report missing students to the MySchola admin team'],
+    outro: 'The admin team will contact students or parents where required.'
+  },
+  {
+    number: '09',
+    title: 'Parent Communication',
+    paragraphs: [
+      'The MySchola co-founders and admin team are responsible for all parent communication.',
+      'Tutors should focus on delivering lessons and supporting students academically.'
+    ],
+    subheading: 'Direct parents to the MySchola team for',
+    bullets: ['Payments', 'Timetables', 'Class changes', 'Enrolment', 'Account issues', 'Administrative queries'],
+    subheadingTwo: 'Report to the MySchola team regarding',
+    bulletsTwo: ['Student engagement', 'Learning progress', 'Areas for improvement', 'Behaviour concerns', 'Any issues affecting learning'],
+    outro: 'The MySchola team will communicate with parents and manage any required actions.'
+  },
+  {
+    number: '10',
+    title: 'Zoom & Online Lesson Expectations',
+    subheading: 'Tutors should',
+    bullets: ['Join lessons on time', 'Ensure their audio works correctly', 'Be prepared before lessons begin', 'Maintain a professional teaching environment'],
+    subheadingTwo: 'Students may participate through',
+    bulletsTwo: ['Camera', 'Voice', 'Zoom chat'],
+    outro: 'Some students may feel more comfortable using chat, and tutors should support different learning preferences.'
+  },
+  {
+    number: '11',
+    title: 'Tutor Absence & Cancellations',
+    paragraphs: [
+      'We understand unexpected situations can happen.',
+      'However, consistency is important for students.'
+    ],
+    bullets: ['Provide at least 24 hours’ notice where possible so MySchola can find a replacement tutor.'],
+    subheading: 'When informing MySchola, provide',
+    bulletsTwo: ['Lesson date and time', 'Cohort affected', 'Any useful lesson information'],
+    outro: 'If an emergency occurs and 24 hours’ notice is not possible, contact the MySchola team immediately.'
+  },
+  {
+    number: '12',
+    title: 'Professional Standards',
+    intro: 'MySchola tutors are expected to:',
+    bullets: ['Be reliable and punctual', 'Communicate professionally', 'Respect student confidentiality', 'Maintain appropriate boundaries', 'Deliver lessons to a high standard'],
+    outro: 'Tutors represent MySchola and contribute towards the experience students and parents receive.'
+  },
+  {
+    number: '13',
+    title: 'Safeguarding & Student Protection',
+    intro: 'Tutors must:',
+    bullets: ['Maintain professional relationships with students', 'Keep communication through approved MySchola channels', 'Protect student information', 'Report concerns to the MySchola team'],
+    outro: 'Student safety and wellbeing are always a priority.'
+  },
+  {
+    number: '14',
+    title: 'Tutor Checklist',
+    checklist: [
+      { title: 'Before Lesson', items: ['Review cohort information', 'Check exam board requirements', 'Prepare lesson materials', 'Ensure Zoom and resources are ready', 'Join on time'] },
+      { title: 'During Lesson', items: ['Accept students into Zoom', 'Check attendance', 'Report missing students to admin', 'Deliver engaging teaching', 'Support student understanding'] },
+      { title: 'After Lesson', items: ['Upload recording through MySchola account', 'Upload recording to correct cohort', 'Report student concerns or progress updates', 'Recommend homework areas if required'] }
+    ]
+  }
+]
 
 const getHiddenRecordingIds = (student) => {
   const hiddenIds = Array.isArray(student?.hiddenRecordingIds) ? student.hiddenRecordingIds : []
@@ -131,15 +356,178 @@ const getHomeworkTargetStudents = (homework, students) => {
   }]
 }
 
+const getHomeworkDueKey = (dueDate) => {
+  if (!dueDate) return 'no-due'
+  const date = dueDate.toDate ? dueDate.toDate() : new Date(dueDate)
+  if (Number.isNaN(date.getTime())) return 'no-due'
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const getHomeworkGroupKey = (homework) => {
+  const sourceId = homework.sourceHomeworkId || homework.parentHomeworkId || homework.originalHomeworkId
+  if (sourceId) return `source:${sourceId}`
+  const title = String(homework.title || 'untitled').trim().toLowerCase().replace(/\s+/g, ' ')
+  return `title:${title}|due:${getHomeworkDueKey(homework.dueDate)}`
+}
+
+const groupHomeworksForSubmissions = (homeworks) => {
+  const groups = new Map()
+  for (const homework of homeworks) {
+    const key = courseKey(homework) + ':' + getHomeworkGroupKey(homework)
+    const existing = groups.get(key)
+    if (!existing) {
+      groups.set(key, {
+        key,
+        items: [homework],
+        title: homework.title || 'Untitled Homework',
+        dueDate: homework.dueDate || null
+      })
+    } else {
+      existing.items.push(homework)
+      if (!existing.dueDate && homework.dueDate) existing.dueDate = homework.dueDate
+    }
+  }
+  return Array.from(groups.values())
+}
+
+const getGroupedHomeworkStudents = (group, students) => {
+  const studentMap = new Map()
+  group.items.forEach((homework) => {
+    getHomeworkTargetStudents(homework, students).forEach((student) => {
+      if (!matchesStudentMaterialRoute(homework, student) || isHomeworkHiddenForStudent(homework, student)) return
+      if (!studentMap.has(student.id)) studentMap.set(student.id, student)
+    })
+  })
+  return Array.from(studentMap.values()).sort((a, b) => (
+    String(a.displayName || a.name || '').localeCompare(String(b.displayName || b.name || ''))
+  ))
+}
+
+const getHomeworkForStudentInGroup = (group, studentId) => {
+  const personal = group.items.find((item) => (
+    String(item.studentId || '') === String(studentId)
+  ))
+  if (personal) return personal
+  return group.items.find((item) => item.sourceCollection !== 'studentHomeworks') || group.items[0] || null
+}
+
+const uploadItems = [
+    ['recording', 'Add recording', Video],
+    ['homework', 'Add homework', FileText],
+    ['resource', 'Add resource', BookOpen],
+]
+
+const adminSections = [
+  { title: 'Upload', items: uploadItems },
+  { title: 'Manage', items: [
+    ['manage', 'Recordings', Library],
+    ['manage-homework', 'Homework', Folder],
+    ['view-submissions', 'Submissions', ClipboardCheck],
+  ] },
+  { title: 'School', items: [
+    ['school', 'Students & classes', Users],
+    ['class-groups', 'Class groups', Layers],
+  ] },
+]
+
+function PanelHeader({ isTeacher, name, openHandbook, signOut }) {
+  const action = 'inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 text-sm font-medium text-slate-700 hover:bg-slate-100 sm:px-3'
+  return (
+    <header className="mb-6 flex items-center justify-between gap-3 border-b border-slate-200 pb-5">
+      <div className="flex min-w-0 items-center gap-3">
+        <BrandMark className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold tracking-wide text-blue-700">
+            MySchola{isTeacher && name && <span className="text-slate-600"> · {name}</span>}
+          </p>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            {isTeacher ? 'Tutor panel' : 'Admin panel'}
+          </h1>
+        </div>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        {isTeacher && (
+          <button onClick={openHandbook} aria-haspopup="dialog" className={action} title="Handbook">
+            <BookOpen size={17} /><span className="sr-only sm:not-sr-only">Handbook</span>
+          </button>
+        )}
+        <button onClick={signOut} className={action} title="Sign out">
+          <LogOut size={17} /><span className="sr-only sm:not-sr-only">Sign out</span>
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function tutorSections(canUpload, canViewHomework, canViewResources) {
+  const sections = [{ title: 'My class', items: [['students', 'Students', Users]] }]
+  const uploads = uploadItems.filter(([id]) => canUpload(id))
+  if (uploads.length) sections.push({ title: 'Upload', items: uploads })
+  const materials = [['manage', 'Recordings', Library]]
+  if (canViewHomework) materials.push(['manage-homework', 'Homework', Folder])
+  if (canViewResources) materials.push(['view-resources', 'Resources', BookOpen])
+  sections.push({ title: 'Materials', items: materials })
+  return sections
+}
+
+function PanelNavigation({ sections, activeTab, onSelect, busy, label }) {
+  return (
+    <nav aria-label={label} className="mb-4 xl:sticky xl:top-6 xl:self-start">
+      <select
+        aria-label={label}
+        disabled={busy}
+        className="w-full rounded-xl border border-slate-200 bg-white p-3 font-medium text-slate-900 shadow-sm xl:hidden"
+        value={activeTab}
+        onChange={event => onSelect(event.target.value)}
+      >
+        {sections.map(({ title, items }) => (
+          <optgroup key={title} label={title}>
+            {items.map(([id, label]) => <option key={id} value={id}>{title} / {label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      <div className="hidden space-y-6 rounded-2xl border border-slate-200 bg-white px-3 py-5 shadow-sm xl:block">
+        {sections.map(({ title, items }) => (
+          <div key={title} className="space-y-1">
+            <h2 className="px-3 pb-1 text-xs font-semibold uppercase tracking-widest text-slate-500">{title}</h2>
+            {items.map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={activeTab === id ? 'page' : undefined}
+                disabled={busy}
+                onClick={() => id !== activeTab && onSelect(id)}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Icon aria-hidden="true" className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+    </nav>
+  )
+}
+
 function Admin() {
   const navigate = useNavigate()
   const [authenticated, setAuthenticated] = useState(false)
   const [userRole, setUserRole] = useState(null)
+  const [teacherProfile, setTeacherProfile] = useState(null)
+  const [teacherRosters, setTeacherRosters] = useState({})
+  const [teacherResources, setTeacherResources] = useState([])
+  const [teacherResourcesLoading, setTeacherResourcesLoading] = useState(false)
+  const [teacherRostersLoading, setTeacherRostersLoading] = useState(false)
   const [checkingAuth, setCheckingAuth] = useState(true)
   const [subjects, setSubjects] = useState([])
   const [selectedSubject, setSelectedSubject] = useState('')
   const [selectedSubjectData, setSelectedSubjectData] = useState(null)
-  const [activeTab, setActiveTab] = useState('recording') // 'recording', 'homework', 'approve', 'manage', 'manage-homework', or 'view-submissions'
+  const [manageTierFilter, setManageTierFilter] = useState('all')
+  const [activeTab, setActiveTab] = useState('recording')
+  const [showTutorHandbook, setShowTutorHandbook] = useState(false)
   
   // Recording form
   const [recordingTitle, setRecordingTitle] = useState('')
@@ -147,12 +535,11 @@ function Admin() {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [examBoard, setExamBoard] = useState('')
   const [tier, setTier] = useState('')
+  const [groupSelection, setGroupSelection] = useState('')
+  const [reviewing, setReviewing] = useState('')
   const [recordingAudience, setRecordingAudience] = useState('subject')
   const [selectedRecordingStudentId, setSelectedRecordingStudentId] = useState('')
   
-  // Approval
-  const [pendingRecordings, setPendingRecordings] = useState([])
-  const [pendingRecordingsLoading, setPendingRecordingsLoading] = useState(false)
   const [managedRecordings, setManagedRecordings] = useState([])
   const [managedRecordingsLoading, setManagedRecordingsLoading] = useState(false)
   const [deletingRecordingId, setDeletingRecordingId] = useState('')
@@ -164,6 +551,7 @@ function Admin() {
   const [homeworkDueDate, setHomeworkDueDate] = useState('')
   const [homeworkFile, setHomeworkFile] = useState(null)
   const [homeworkUploadProgress, setHomeworkUploadProgress] = useState(0)
+  const [homeworkUploadStage, setHomeworkUploadStage] = useState('')
   const [homeworkAudience, setHomeworkAudience] = useState('subject')
   const [selectedHomeworkStudentIds, setSelectedHomeworkStudentIds] = useState([])
   const [managedHomeworks, setManagedHomeworks] = useState([])
@@ -174,10 +562,12 @@ function Admin() {
   // Resource form
   const [resourceTitle, setResourceTitle] = useState('')
   const [resourceDescription, setResourceDescription] = useState('')
+  const [resourceTopic, setResourceTopic] = useState('')
+  const [resourceType, setResourceType] = useState('')
   const [resourceFile, setResourceFile] = useState(null)
   const [resourceUploadProgress, setResourceUploadProgress] = useState(0)
   const [resourceAudience, setResourceAudience] = useState('subject')
-  const [selectedResourceStudentId, setSelectedResourceStudentId] = useState('')
+  const [selectedResourceStudentIds, setSelectedResourceStudentIds] = useState([])
 
   // Student submissions
   const [submissions, setSubmissions] = useState([])
@@ -186,19 +576,203 @@ function Admin() {
   const [subjectStudentsLoading, setSubjectStudentsLoading] = useState(false)
   const [submissionsLoading, setSubmissionsLoading] = useState(false)
   const [markingSubmissionId, setMarkingSubmissionId] = useState(null)
-  const [deletingSubmissionId, setDeletingSubmissionId] = useState(null)
+  const [togglingHomeworkCompletionKey, setTogglingHomeworkCompletionKey] = useState('')
   const [submissionFilter, setSubmissionFilter] = useState('all') // 'all', 'pending', 'marked'
+  const [rosterFilter, setRosterFilter] = useState('all') // 'all', 'submitted', 'missing'
   const [expandedHomework, setExpandedHomework] = useState({})
+  const [classGroups, setClassGroups] = useState([])
+  const [studentClassLists, setStudentClassLists] = useState([])
+  const [classGroupsLoading, setClassGroupsLoading] = useState(false)
+  const [classGroupsSaving, setClassGroupsSaving] = useState(false)
+  const [classGroupSearch, setClassGroupSearch] = useState('')
+  const [classGroupTierFilter, setClassGroupTierFilter] = useState('all')
+  const [expandedClassGroups, setExpandedClassGroups] = useState({})
   
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
+  const [openingMaterialKey, setOpeningMaterialKey] = useState('')
+  const [rosterRefresh, setRosterRefresh] = useState(0)
   const isAdmin = userRole === 'admin'
+  const isTeacher = userRole === 'teacher'
+
+  useEffect(() => {
+    if (!showTutorHandbook) return undefined
+
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setShowTutorHandbook(false)
+    }
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', closeOnEscape)
+
+    return () => {
+      document.body.style.overflow = ''
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [showTutorHandbook])
+  const canManageClassMaterials = isTeacher && (teacherProfile?.classTutor === true ||
+    ['fawwaz@myschola.co.uk', 'lionel@myschola.co.uk'].includes(String(teacherProfile?.email || '').trim().toLowerCase()))
+  const canViewHomework = isAdmin || canManageClassMaterials
+  const canDelete = item => isAdmin || (isTeacher && auth.currentUser?.uid && item.createdBy === auth.currentUser.uid)
+
+  const deleteResource = async resource => {
+    if (!canDelete(resource) || !window.confirm('Delete "' + resource.title + '" for the class?')) return
+    try {
+      await deleteDoc(doc(db, 'resources', resource.id))
+      setTeacherResources(current => current.filter(item => item.id !== resource.id))
+      setMessage('Resource deleted successfully!')
+    } catch {
+      setMessage('Failed to delete resource')
+    }
+  }
+  const teacherSubjects = Array.isArray(teacherProfile?.subjects) ? teacherProfile.subjects : []
+  const teacherPermissions = Array.isArray(teacherProfile?.permissions) ? teacherProfile.permissions : []
+  const teacherClasses = isTeacher
+    ? subjects.filter(subject => teacherSubjects.includes(subject.id)).map((subject) => {
+        const tier = normalizeTierLabel(
+          subject.id,
+          teacherProfile?.classTiers?.[subject.id]
+        )
+        return {
+          id: subject.id,
+          name: getCanonicalSubjectName(subject),
+          tier,
+          examBoard: teacherProfile?.classBoards?.[subject.id] || '',
+          classGroup: teacherProfile.classGroups?.[subject.id] || '',
+          timetable: getClassTime(subject, { tier, classGroup: teacherProfile.classGroups?.[subject.id], examBoard: teacherProfile.classBoards?.[subject.id] }),
+          zoomLink: resolveClassZoomLink(subject, subject.id, tier)
+        }
+      })
+    : []
+
+  useEffect(() => {
+    if (!authenticated || !isTeacher || !teacherProfile) {
+      setTeacherRosters({})
+      setTeacherRostersLoading(false)
+      return
+    }
+
+    let cancelled = false
+    const assignedSubjects = (Array.isArray(teacherProfile.subjects) ? teacherProfile.subjects : [])
+      .filter((subjectId) => ['foundation', 'higher', 'all-levels'].includes(
+        String(teacherProfile.classTiers?.[subjectId] || '').trim().toLowerCase()
+      ))
+
+    setTeacherRostersLoading(true)
+    Promise.all(assignedSubjects.map(async (subjectId) => {
+      try {
+        const result = await getTeacherClassRoster({ subjectId })
+        return [subjectId, { students: Array.isArray(result.students) ? result.students : [], error: '' }]
+      } catch (err) {
+        return [subjectId, { students: [], error: err?.message || 'Unable to load students' }]
+      }
+    })).then((entries) => {
+      if (!cancelled) setTeacherRosters(Object.fromEntries(entries))
+    }).finally(() => {
+      if (!cancelled) setTeacherRostersLoading(false)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [authenticated, isTeacher, teacherProfile, rosterRefresh])
+
+  useEffect(() => {
+    if (isTeacher) setTeacherResources([])
+    if (!authenticated || !canManageClassMaterials || activeTab !== 'view-resources' || !selectedSubject) return
+    let cancelled = false
+    setTeacherResourcesLoading(true)
+    getClassMaterials(selectedSubject, 'resource').then(({ resource }) => {
+      if (!cancelled) setTeacherResources(resource)
+    }).catch((err) => {
+      if (!cancelled) setMessage(err?.message || 'Failed to load resources for this class')
+    }).finally(() => {
+      if (!cancelled) setTeacherResourcesLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [authenticated, isTeacher, canManageClassMaterials, activeTab, selectedSubject, teacherProfile])
+
+  const openTeacherResource = async (resource) => {
+    try {
+      const url = resource.r2Key
+        ? (await getR2DownloadUrl({ collection: 'resources', documentId: resource.id })).downloadUrl
+        : resource.fileUrl
+      if (!url) throw new Error('This resource has no downloadable file')
+      window.open(url, '_blank', 'noopener,noreferrer')
+    } catch (err) {
+      setMessage(err?.message || 'Unable to open this resource')
+    }
+  }
+
+  const teacherCanUseSubject = (subjectId) => !isTeacher || teacherSubjects.includes(subjectId)
+  const teacherCanUpload = (materialType) => {
+    if (isAdmin) return true
+    if (materialType !== 'recording' && !canManageClassMaterials) return false
+    if (!isTeacher || !teacherCanUseSubject(selectedSubject)) return false
+    const permission = { recording: 'upload_recordings', homework: 'upload_homework', resource: 'upload_resources' }[materialType]
+    const assignedTier = String(teacherProfile?.classTiers?.[selectedSubject] || '').toLowerCase()
+    return teacherPermissions.includes(permission) &&
+      (isEnglishSubjectData(selectedSubjectData) ? assignedTier === 'all-levels' : ['foundation', 'higher'].includes(assignedTier))
+  }
+  const editingSchool = activeTab === 'school'
+  const isUploadTab = ['recording', 'homework', 'resource'].includes(activeTab)
+  const uploadTier = isEnglishSubjectData(selectedSubjectData) ? null : tier
+  const groupOptions = Object.keys(selectedSubjectData?.classTimes || {}).map(courseFromKey)
+    .filter(c => c?.classGroup && courseKey({ ...c, classGroup: '' }) === courseKey({ examBoard, tier: uploadTier }))
+  const uploadClassGroup = isTeacher ? (teacherProfile?.classGroups?.[selectedSubject] || '')
+    : groupOptions.find(c => c.classGroup === groupSelection)?.classGroup || ''
+  const recipientRosterReady = !isUploadTab || Boolean(examBoard && (isEnglishSubjectData(selectedSubjectData) || tier))
   const selectedHomeworkStudents = enrolledStudents.filter((student) => (
     selectedHomeworkStudentIds.includes(student.id)
   ))
   const allHomeworkStudentsSelected = enrolledStudents.length > 0 && (
     selectedHomeworkStudents.length === enrolledStudents.length
   )
+  const selectedResourceStudents = enrolledStudents.filter((student) => (
+    selectedResourceStudentIds.includes(student.id)
+  ))
+  const allResourceStudentsSelected = enrolledStudents.length > 0 && (
+    selectedResourceStudents.length === enrolledStudents.length
+  )
+  const tierFilterTabs = ['manage', 'manage-homework', 'view-submissions']
+  const showManageTierFilter = tierFilterTabs.includes(activeTab) &&
+    selectedSubject && !isEnglishSubjectData(selectedSubjectData)
+  const matchesManageTierFilter = (item) => (
+    manageTierFilter === 'all' ||
+    normalizeAcademicRouteValue(item?.tier) === normalizeAcademicRouteValue(manageTierFilter)
+  )
+  const visibleManagedRecordings = managedRecordings.filter(matchesManageTierFilter)
+  const visibleManagedHomeworks = managedHomeworks.filter(matchesManageTierFilter)
+  const visibleSubmissionHomeworks = homeworks.filter(matchesManageTierFilter)
+  const visibleSubmissionHomeworkIds = new Set(visibleSubmissionHomeworks.map((item) => String(item.id)))
+  const visibleSubmissions = submissions.filter((submission) => (
+    manageTierFilter === 'all' || visibleSubmissionHomeworkIds.has(String(submission.homeworkId))
+  ))
+  const visibleGroupedHomeworks = groupHomeworksForSubmissions(visibleSubmissionHomeworks)
+
+  const openManagedMaterial = async (material, materialType) => {
+    const collectionName = materialType === 'recording'
+      ? getRecordingCollection(material)
+      : getHomeworkCollection(material)
+    const urlField = materialType === 'recording' ? 'videoUrl' : 'attachmentUrl'
+    if (!material.r2Key && material[urlField]) {
+      window.open(material[urlField], '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (!material.r2Key) {
+      setMessage('This material does not have an available file')
+      return
+    }
+
+    const key = `${materialType}:${collectionName}:${material.id}`
+    setOpeningMaterialKey(key)
+    try {
+      await openR2Material(collectionName, material.id)
+    } catch (err) {
+      setMessage(err?.message || 'Unable to open this material')
+    } finally {
+      setOpeningMaterialKey('')
+    }
+  }
 
   const toggleHomeworkStudent = (studentId) => {
     setSelectedHomeworkStudentIds((currentIds) => (
@@ -208,11 +782,20 @@ function Admin() {
     ))
   }
 
+  const toggleResourceStudent = (studentId) => {
+    setSelectedResourceStudentIds((currentIds) => (
+      currentIds.includes(studentId)
+        ? currentIds.filter((id) => id !== studentId)
+      : [...currentIds, studentId]
+    ))
+  }
+
   // Require a signed-in user with admin or teacher role document
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         setAuthenticated(false)
+        setTeacherProfile(null)
         setCheckingAuth(false)
         navigate('/login', { replace: true })
         return
@@ -225,15 +808,19 @@ function Admin() {
         if (adminDoc.exists() || teacherDoc?.exists()) {
           setAuthenticated(true)
           setUserRole(adminDoc.exists() ? 'admin' : 'teacher')
+          setActiveTab(adminDoc.exists() ? 'recording' : 'students')
+          setTeacherProfile(teacherDoc?.exists() ? teacherDoc.data() : null)
         } else {
           setAuthenticated(false)
           setUserRole(null)
+          setTeacherProfile(null)
           navigate('/login', { replace: true })
         }
       } catch (err) {
         console.error('Error verifying role:', err)
         setAuthenticated(false)
         setUserRole(null)
+        setTeacherProfile(null)
         navigate('/login', { replace: true })
       } finally {
         setCheckingAuth(false)
@@ -244,139 +831,90 @@ function Admin() {
   }, [navigate])
 
   useEffect(() => {
+    if (!authenticated || !isTeacher || !auth.currentUser) return
+    return onSnapshot(doc(db, 'teachers', auth.currentUser.uid), snapshot => {
+      if (snapshot.exists()) setTeacherProfile(snapshot.data())
+      else setAuthenticated(false)
+    }, () => setAuthenticated(false))
+  }, [authenticated, isTeacher])
+
+  useEffect(() => {
+    let cancelled = false
     const loadSubjects = async () => {
       try {
-        const subjectsSnapshot = await getDocs(collection(db, 'subjects'))
-        const subjectsData = subjectsSnapshot.docs
-          .map(doc => ({
+        let subjectsData
+        if (isTeacher) {
+          const teacherSubjectIds = Array.isArray(teacherProfile?.subjects) ? teacherProfile.subjects : []
+          const subjectSnapshots = await Promise.all(
+            teacherSubjectIds.map((subjectId) => getDoc(doc(db, 'subjects', subjectId)))
+          )
+          subjectsData = subjectSnapshots
+            .filter((subjectDoc) => subjectDoc.exists())
+            .map((subjectDoc) => ({ id: subjectDoc.id, ...subjectDoc.data() }))
+        } else {
+          const subjectsSnapshot = await getDocs(collection(db, 'subjects'))
+          subjectsData = subjectsSnapshot.docs.map(doc => ({
             id: doc.id,
             ...doc.data()
           }))
+        }
+        subjectsData = subjectsData
+          .filter((subject) => !isCrashCourseSubject(subject))
           .sort((a, b) => {
             const nameSort = getCanonicalSubjectName(a).localeCompare(getCanonicalSubjectName(b))
             return nameSort || a.id.localeCompare(b.id)
           })
+        if (cancelled) return
         setSubjects(subjectsData)
         if (subjectsData.length > 0) {
           const firstSubject = subjectsData[0]
-          setSelectedSubject(firstSubject.id)
-          setSelectedSubjectData(firstSubject)
+          setSelectedSubject(current => subjectsData.some(s => s.id === current) ? current : firstSubject.id)
+        } else {
+          setSelectedSubject('')
         }
       } catch (err) {
         console.error('Error loading subjects:', err)
       }
     }
 
-    if (authenticated) {
+    if (authenticated && !editingSchool) {
       loadSubjects()
     }
-  }, [authenticated])
-
-  useEffect(() => {
-    const loadPendingRecordings = async () => {
-      if (activeTab === 'approve' && authenticated) {
-        setPendingRecordingsLoading(true)
-        try {
-          const recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('approvalStatus', '==', 'pending')
-          )
-          const recordingsSnapshot = await getDocs(recordingsQuery)
-          const recordingsData = await Promise.all(
-            recordingsSnapshot.docs.map(async (recordingDoc) => {
-              const data = recordingDoc.data()
-              // Get subject name
-              let subjectName = subjects.find((subject) => subject.id === data.subjectId)
-                ? getCanonicalSubjectName(subjects.find((subject) => subject.id === data.subjectId))
-                : 'Unknown'
-
-              if (data.subjectId) {
-                try {
-                  const subjectDocRef = doc(db, 'subjects', data.subjectId)
-                  const subjectDoc = await getDoc(subjectDocRef)
-                  if (subjectDoc.exists() && subjectName === 'Unknown') {
-                    subjectName = getCanonicalSubjectName({
-                      id: subjectDoc.id,
-                      ...subjectDoc.data()
-                    })
-                  }
-                } catch (err) {
-                  console.error('Error fetching subject:', err)
-                }
-              }
-              return {
-                id: recordingDoc.id,
-                ...data,
-                subjectName
-              }
-            })
-          )
-          setPendingRecordings(
-            recordingsData.sort((a, b) => {
-              const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
-              const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))
-              return dateB - dateA
-            })
-          )
-        } catch (err) {
-          console.error('Error loading pending recordings:', err)
-        } finally {
-          setPendingRecordingsLoading(false)
-        }
-      }
-    }
-    loadPendingRecordings()
-  }, [activeTab, authenticated, subjects])
+    return () => { cancelled = true }
+  }, [authenticated, isTeacher, teacherProfile, editingSchool])
 
   useEffect(() => {
     const loadManagedRecordings = async () => {
+      if (isTeacher) setManagedRecordings([])
       if (activeTab !== 'manage' || !authenticated || !selectedSubject) {
         return
       }
 
       setManagedRecordingsLoading(true)
       try {
-        let recordingsQuery
-        try {
-          recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', selectedSubject),
-            orderBy('date', 'desc')
-          )
-        } catch (err) {
-          console.warn('Recordings orderBy failed, using simple query:', err)
-          recordingsQuery = query(
-            collection(db, 'recordings'),
-            where('subjectId', '==', selectedSubject)
-          )
-        }
-
-        const recordingsSnapshot = await getDocs(recordingsQuery)
-
-        const subjectRecordingsData = recordingsSnapshot.docs
-          .map((recordingDoc) => ({
-            id: recordingDoc.id,
-            sourceCollection: 'recordings',
-            visibility: 'subject',
-            ...recordingDoc.data()
-          }))
+        const subjectRecordingsData = isTeacher
+          ? (await getClassMaterials(selectedSubject, 'recording')).recording
+          : (await getDocs(query(collection(db, 'recordings'), where('subjectId', '==', selectedSubject))))
+            .docs.map(item => ({ ...item.data(), id: item.id, sourceCollection: 'recordings', visibility: 'subject' }))
 
         let studentRecordingsData = []
-        try {
-          const studentRecordingsQuery = query(
-            collection(db, 'studentRecordings'),
-            where('subjectId', '==', selectedSubject)
-          )
-          const studentRecordingsSnapshot = await getDocs(studentRecordingsQuery)
-          studentRecordingsData = studentRecordingsSnapshot.docs
-            .map((recordingDoc) => ({
-              id: recordingDoc.id,
-              sourceCollection: 'studentRecordings',
-              visibility: 'student',
-              ...recordingDoc.data()
-            }))
-        } catch (err) {
-          console.warn('Student-specific recordings could not be loaded:', err)
+        if (!isTeacher) {
+          try {
+            const studentRecordingsQuery = query(
+              collection(db, 'studentRecordings'),
+              where('subjectId', '==', selectedSubject)
+            )
+            const studentRecordingsSnapshot = await getDocs(studentRecordingsQuery)
+            studentRecordingsData = studentRecordingsSnapshot.docs
+              .map((recordingDoc) => ({
+                id: recordingDoc.id,
+                sourceCollection: 'studentRecordings',
+                visibility: 'student',
+                ...recordingDoc.data()
+              }))
+          } catch (err) {
+            console.warn('Student-specific recordings could not be loaded:', err)
+          }
         }
 
         const recordingsData = [...subjectRecordingsData, ...studentRecordingsData]
@@ -396,10 +934,10 @@ function Admin() {
     }
 
     loadManagedRecordings()
-  }, [activeTab, authenticated, selectedSubject])
+  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, canManageClassMaterials, canViewHomework, teacherProfile])
 
   useEffect(() => {
-    const shouldLoadStudents = ['recording', 'homework', 'resource', 'manage', 'manage-homework', 'view-submissions'].includes(activeTab)
+    const shouldLoadStudents = isAdmin && ['recording', 'homework', 'resource', 'manage', 'manage-homework', 'view-submissions'].includes(activeTab)
     if (!authenticated || !selectedSubject || !shouldLoadStudents) {
       return
     }
@@ -422,9 +960,24 @@ function Admin() {
               displayName: data.name || data.displayName || data.email || data.studentName || studentDoc.id
             }
           })
+          .filter((student) => !isUploadTab || (
+            recipientRosterReady && isStudentOnSelectedRoute(student, selectedSubject, examBoard, uploadTier) &&
+            (student.subjectSettings?.[selectedSubject]?.classGroup || '') === uploadClassGroup &&
+            yearMatches(uploadClassGroup, student.schoolYear)
+          ))
           .sort((a, b) => getStudentDisplayName(a).localeCompare(getStudentDisplayName(b)))
 
         setEnrolledStudents(studentsData)
+        const availableStudentIds = new Set(studentsData.map((student) => student.id))
+        setSelectedRecordingStudentId((currentId) => (
+          availableStudentIds.has(currentId) ? currentId : ''
+        ))
+        setSelectedHomeworkStudentIds((currentIds) => (
+          currentIds.filter((id) => availableStudentIds.has(id))
+        ))
+        setSelectedResourceStudentIds((currentIds) => (
+          currentIds.filter((id) => availableStudentIds.has(id))
+        ))
       } catch (err) {
         console.error('Error loading students for subject:', err)
         setMessage('Failed to load students for this subject')
@@ -434,46 +987,40 @@ function Admin() {
     }
 
     loadSubjectStudents()
-  }, [activeTab, authenticated, selectedSubject])
+  }, [activeTab, authenticated, isAdmin, selectedSubject, selectedSubjectData, examBoard, tier, recipientRosterReady, uploadTier, uploadClassGroup, isUploadTab])
 
   useEffect(() => {
     const loadManagedHomeworks = async () => {
-      if (activeTab !== 'manage-homework' || !authenticated || !selectedSubject) {
+      if (isTeacher) setManagedHomeworks([])
+      if (activeTab !== 'manage-homework' || !authenticated || !selectedSubject || !canViewHomework) {
         return
       }
 
       setManagedHomeworksLoading(true)
       try {
-        const homeworksQuery = query(
-          collection(db, 'homeworks'),
-          where('subjectId', '==', selectedSubject)
-        )
-
-        const homeworksSnapshot = await getDocs(homeworksQuery)
-        const subjectHomeworksData = homeworksSnapshot.docs
-          .map((homeworkDoc) => ({
-            id: homeworkDoc.id,
-            sourceCollection: 'homeworks',
-            visibility: 'subject',
-            ...homeworkDoc.data()
-          }))
+        const subjectHomeworksData = isTeacher
+          ? (await getClassMaterials(selectedSubject, 'homework')).homework
+          : (await getDocs(query(collection(db, 'homeworks'), where('subjectId', '==', selectedSubject))))
+            .docs.map(item => ({ ...item.data(), id: item.id, sourceCollection: 'homeworks', visibility: 'subject' }))
 
         let studentHomeworksData = []
-        try {
-          const studentHomeworksQuery = query(
-            collection(db, 'studentHomeworks'),
-            where('subjectId', '==', selectedSubject)
-          )
-          const studentHomeworksSnapshot = await getDocs(studentHomeworksQuery)
-          studentHomeworksData = studentHomeworksSnapshot.docs
-            .map((homeworkDoc) => ({
-              id: homeworkDoc.id,
-              sourceCollection: 'studentHomeworks',
-              visibility: 'student',
-              ...homeworkDoc.data()
-            }))
-        } catch (err) {
-          console.warn('Student-specific homework could not be loaded:', err)
+        if (!isTeacher) {
+          try {
+            const studentHomeworksQuery = query(
+              collection(db, 'studentHomeworks'),
+              where('subjectId', '==', selectedSubject)
+            )
+            const studentHomeworksSnapshot = await getDocs(studentHomeworksQuery)
+            studentHomeworksData = studentHomeworksSnapshot.docs
+              .map((homeworkDoc) => ({
+                id: homeworkDoc.id,
+                sourceCollection: 'studentHomeworks',
+                visibility: 'student',
+                ...homeworkDoc.data()
+              }))
+          } catch (err) {
+            console.warn('Student-specific homework could not be loaded:', err)
+          }
         }
 
         const homeworksData = [...subjectHomeworksData, ...studentHomeworksData]
@@ -493,15 +1040,17 @@ function Admin() {
     }
 
     loadManagedHomeworks()
-  }, [activeTab, authenticated, selectedSubject])
+  }, [activeTab, authenticated, selectedSubject, selectedSubjectData, isTeacher, canManageClassMaterials, canViewHomework, teacherProfile])
 
   useEffect(() => {
     const loadSubmissions = async () => {
-      if (activeTab !== 'view-submissions' || !authenticated || !selectedSubject) {
+      if (activeTab !== 'view-submissions' || !authenticated || !isAdmin || !selectedSubject) {
         return
       }
 
       setSubmissionsLoading(true)
+      setHomeworks([])
+      setSubmissions([])
       try {
         // Load homeworks for this subject
         const homeworksQuery = query(
@@ -575,26 +1124,110 @@ function Admin() {
     }
 
     loadSubmissions()
-  }, [activeTab, authenticated, selectedSubject])
+  }, [activeTab, authenticated, isAdmin, selectedSubject])
+
+  const persistClassDirectory = async (groups, lists) => {
+    const ops = []
+    const [existingGroups, existingLists] = await Promise.all([
+      getDocs(collection(db, 'classGroups')),
+      getDocs(collection(db, 'studentClassLists'))
+    ])
+    const nextGroupIds = new Set(groups.map((group) => group.id))
+    const nextListIds = new Set(lists.map((student) => student.id))
+    existingGroups.docs.forEach((snap) => {
+      if (!nextGroupIds.has(snap.id)) ops.push({ type: 'delete', ref: snap.ref })
+    })
+    existingLists.docs.forEach((snap) => {
+      if (!nextListIds.has(snap.id)) ops.push({ type: 'delete', ref: snap.ref })
+    })
+    groups.forEach((group) => {
+      ops.push({
+        type: 'set',
+        ref: doc(db, 'classGroups', group.id),
+        data: { ...group, updatedAt: serverTimestamp() }
+      })
+    })
+    lists.forEach((student) => {
+      ops.push({
+        type: 'set',
+        ref: doc(db, 'studentClassLists', student.id),
+        data: { ...student, updatedAt: serverTimestamp() }
+      })
+    })
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(db)
+      ops.slice(i, i + 400).forEach((op) => {
+        if (op.type === 'delete') batch.delete(op.ref)
+        else batch.set(op.ref, op.data)
+      })
+      await batch.commit()
+    }
+  }
+
+  const loadClassDirectory = async (persist = true) => {
+    setClassGroupsLoading(true)
+    try {
+      const [studentsSnap, subjectsSnap] = await Promise.all([
+        getDocs(collection(db, 'students')),
+        getDocs(collection(db, 'subjects'))
+      ])
+      const studentsData = studentsSnap.docs.map((snap) => ({ id: snap.id, ...snap.data() }))
+      const subjectsData = subjectsSnap.docs.map((snap) => ({ id: snap.id, ...snap.data() }))
+      const groups = buildClassGroupRecords(studentsData, subjectsData)
+      const lists = buildStudentClassLists(studentsData, subjectsData)
+      setClassGroups(groups)
+      setStudentClassLists(lists)
+      setExpandedClassGroups((current) => {
+        const next = { ...current }
+        groups.forEach((group) => {
+          if (next[group.id] === undefined) next[group.id] = true
+        })
+        return next
+      })
+      if (persist) {
+        setClassGroupsSaving(true)
+        await persistClassDirectory(groups, lists)
+      }
+    } catch (err) {
+      console.error('Error loading class groups:', err)
+      setMessage(err?.message || 'Failed to load class groups')
+    } finally {
+      setClassGroupsLoading(false)
+      setClassGroupsSaving(false)
+    }
+  }
 
   useEffect(() => {
+    if (activeTab !== 'class-groups' || !authenticated || !isAdmin) return
+    loadClassDirectory(false)
+  }, [activeTab, authenticated, isAdmin])
+
+  useEffect(() => {
+    setGroupSelection('')
     // Update selected subject data when subject changes
     const subject = subjects.find(s => s.id === selectedSubject)
     setSelectedSubjectData(subject || null)
-    // Reset form fields when subject changes
-    setExamBoard('')
-    setTier('')
+    setExamBoard(teacherProfile?.classBoards?.[selectedSubject] || getLockedExamBoard(subject) || '')
+    setTier(isTeacher && !isEnglishSubjectData(subject) ? (teacherProfile?.classTiers?.[selectedSubject] || '') : '')
     setSelectedRecordingStudentId('')
     setSelectedHomeworkStudentIds([])
-    setSelectedResourceStudentId('')
-  }, [selectedSubject, subjects])
+    setSelectedResourceStudentIds([])
+    setRosterFilter('all')
+    setSubmissionFilter('all')
+    setManageTierFilter('all')
+  }, [selectedSubject, subjects, isTeacher, teacherProfile])
+
+  useEffect(() => {
+    setResourceTopic('')
+    setResourceType('')
+  }, [selectedSubject, examBoard])
 
   // Check if subject is English (no tier needed)
   const isEnglishSubject = () => {
-    if (!selectedSubjectData) return false
-    const name = selectedSubjectData.name?.toLowerCase() || ''
-    return name.includes('english')
+    return isEnglishSubjectData(selectedSubjectData)
   }
+  const lockedExamBoard = isTeacher ? teacherProfile?.classBoards?.[selectedSubject] : ''
+  const examBoardOptions = lockedExamBoard ? [lockedExamBoard] : ['AQA', 'Edexcel']
 
   const uploadFileWithProgress = (
     file,
@@ -609,7 +1242,11 @@ function Admin() {
 
     const xhr = new XMLHttpRequest()
     xhr.open(uploadConfig.method || 'PUT', uploadConfig.uploadUrl, true)
-    xhr.responseType = 'json'
+    // Keep the response as text so responseText is available for both success
+    // and error responses. Reading responseText is invalid when responseType is
+    // "json" and causes a second InvalidStateError that hides the real upload
+    // failure.
+    xhr.responseType = 'text'
     xhr.timeout = timeoutMs
 
     if (uploadConfig.headers) {
@@ -634,8 +1271,8 @@ function Admin() {
         if (onProgress) {
           onProgress(100)
         }
-        let responseData = xhr.response
-        if (!responseData && xhr.responseText) {
+        let responseData = null
+        if (xhr.responseText) {
           try {
             responseData = JSON.parse(xhr.responseText)
           } catch {
@@ -662,6 +1299,10 @@ function Admin() {
 
   const handleSubmitRecording = async (e) => {
     e.preventDefault()
+    if (!teacherCanUpload('recording')) {
+      setMessage('You are not assigned to upload recordings for this class')
+      return
+    }
     if (!selectedSubject || !recordingTitle || !examBoard) {
       setMessage('Please fill in all required fields')
       return
@@ -676,6 +1317,10 @@ function Admin() {
       setMessage('Please select a tier (Foundation or Higher)')
       return
     }
+    if (isTeacher && !isEnglishSubject() && tier !== teacherProfile?.classTiers?.[selectedSubject]) {
+      setMessage('Select your assigned tier to upload recordings')
+      return
+    }
 
     if (recordingAudience === 'student' && !selectedRecordingStudentId) {
       setMessage('Please select the student who should receive this recording')
@@ -684,36 +1329,34 @@ function Admin() {
 
     setLoading(true)
     setMessage('')
+    setHomeworkUploadStage('Preparing a secure R2 upload…')
     try {
       const selectedRecordingStudent = enrolledStudents.find((student) => student.id === selectedRecordingStudentId)
       setUploadProgress(0)
-      const uploadConfig = await createHidriveUpload({
+      const uploadConfig = await createR2AdminUpload({
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
+        examBoard,
+        tier: isEnglishSubject() ? 'all-levels' : tier,
         fileName: recordingFile.name,
         contentType: recordingFile.type,
-        uploadType: 'recording'
+        uploadType: 'recording',
+        studentIds: recordingAudience === 'student' ? [selectedRecordingStudentId] : []
       })
 
-      const uploadResult = await uploadFileWithProgress(
+      await uploadFileWithProgress(
         recordingFile,
         uploadConfig,
         setUploadProgress,
         RECORDING_UPLOAD_TIMEOUT_MS
       )
-      const uploadResponse = uploadResult?.response
-      const hidriveFileId =
-        uploadResponse?.id ||
-        uploadResponse?.pid ||
-        uploadResponse?.file_id ||
-        null
-
-      const pendingRecording = {
+      const recordingPayload = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         title: recordingTitle,
         examBoard: examBoard,
         tier: isEnglishSubject() ? null : tier,
-        hidrivePath: uploadConfig.hidrivePath,
-        hidriveFileId,
+        r2Key: uploadConfig.r2Key,
         fileName: recordingFile.name,
         visibility: recordingAudience,
         studentId: recordingAudience === 'student' ? selectedRecordingStudentId : null,
@@ -721,17 +1364,17 @@ function Admin() {
         studentEmail: recordingAudience === 'student' ? selectedRecordingStudent?.email || null : null
       }
 
-      sessionStorage.setItem('pendingRecording', JSON.stringify(pendingRecording))
+      await createRecording(recordingPayload)
 
       setRecordingTitle('')
       setRecordingFile(null)
       setUploadProgress(0)
-      setExamBoard('')
-      setTier('')
+      setExamBoard(teacherProfile?.classBoards?.[selectedSubject] || getLockedExamBoard(selectedSubjectData) || '')
+      setTier(isTeacher && !isEnglishSubject() ? (teacherProfile?.classTiers?.[selectedSubject] || '') : '')
       setRecordingAudience('subject')
       setSelectedRecordingStudentId('')
 
-      navigate('/admin/share-link', { state: { pendingRecording } })
+      setMessage('Recording uploaded. Awaiting administrator approval.')
     } catch (err) {
       console.error('Error adding recording:', err)
       setMessage(err?.message || 'Failed to upload recording')
@@ -741,52 +1384,26 @@ function Admin() {
     }
   }
 
-  const handleApproveRecording = async (recordingId) => {
+  const reviewRecording = async (recording, approvalStatus) => {
+    if (!isAdmin || reviewing) return
+    if (approvalStatus === 'rejected' && !window.confirm('Keep this recording private from students?')) return
+    const source = getRecordingCollection(recording)
+    setReviewing(recording.id)
     try {
-      await updateDoc(doc(db, 'recordings', recordingId), {
-        approvalStatus: 'approved',
-        approvedAt: serverTimestamp()
+      await updateDoc(doc(db, source, recording.id), {
+        approvalStatus, reviewedBy: auth.currentUser.uid, reviewedAt: serverTimestamp()
       })
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
-      setManagedRecordings((current) => current.map((recording) => (
-        recording.id === recordingId
-          ? { ...recording, approvalStatus: 'approved', approvedAt: new Date() }
-          : recording
-      )))
-      setMessage('Recording approved successfully!')
-      setTimeout(() => setMessage(''), 3000)
-    } catch (err) {
-      console.error('Error approving recording:', err)
-      setMessage('Failed to approve recording')
-    }
-  }
-
-  const handleRejectRecording = async (recordingId) => {
-    try {
-      await updateDoc(doc(db, 'recordings', recordingId), {
-        approvalStatus: 'rejected',
-        rejectedAt: serverTimestamp()
-      })
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
-      setManagedRecordings((current) => current.map((recording) => (
-        recording.id === recordingId
-          ? { ...recording, approvalStatus: 'rejected', rejectedAt: new Date() }
-          : recording
-      )))
-      setMessage('Recording rejected')
-      setTimeout(() => setMessage(''), 3000)
-    } catch (err) {
-      console.error('Error rejecting recording:', err)
-      setMessage('Failed to reject recording')
+      setManagedRecordings(rows => rows.map(row => row.id === recording.id && getRecordingCollection(row) === source
+        ? { ...row, approvalStatus } : row))
+      setMessage(approvalStatus === 'approved' ? 'Recording approved.' : 'Recording hidden from students.')
+    } catch (error) {
+      setMessage('Review failed. ' + error.message)
+    } finally {
+      setReviewing('')
     }
   }
 
   const handleDeleteRecording = async (recordingId, recordingTitle, collectionName = 'recordings') => {
-    if (!isAdmin) {
-      setMessage('Only admins can delete recordings')
-      return
-    }
-
     const isStudentRecording = collectionName === 'studentRecordings'
     const confirmed = window.confirm(
       `Delete "${recordingTitle}"? This removes the ${isStudentRecording ? 'student-specific ' : ''}recording from Firestore and students will lose access immediately.`
@@ -800,7 +1417,6 @@ function Admin() {
     setDeletingRecordingId(deleteKey)
     try {
       await deleteDoc(doc(db, collectionName, recordingId))
-      setPendingRecordings((current) => current.filter((recording) => recording.id !== recordingId))
       setManagedRecordings((current) => current.filter((recording) => (
         recording.id !== recordingId || getRecordingCollection(recording) !== collectionName
       )))
@@ -1006,18 +1622,6 @@ function Admin() {
     })
   }
 
-  const getStatusStyles = (status) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-700'
-      case 'rejected':
-        return 'bg-red-100 text-red-700'
-      case 'pending':
-      default:
-        return 'bg-yellow-100 text-yellow-700'
-    }
-  }
-
   const formatHomeworkDate = (timestamp) => {
     if (!timestamp) {
       return 'No due date'
@@ -1050,6 +1654,20 @@ function Admin() {
     return date < new Date()
   }
 
+  const refreshSubmissions = async () => {
+    if (!selectedSubject) return
+    const submissionsQuery = query(
+      collection(db, 'submissions'),
+      where('subjectId', '==', selectedSubject)
+    )
+    const submissionsSnapshot = await getDocs(submissionsQuery)
+    const submissionsData = submissionsSnapshot.docs.map((submissionDoc) => ({
+      id: submissionDoc.id,
+      ...submissionDoc.data()
+    }))
+    setSubmissions(submissionsData)
+  }
+
   const handleMarkSubmission = async (submissionId) => {
     setMarkingSubmissionId(submissionId)
     try {
@@ -1058,19 +1676,7 @@ function Admin() {
         markedAt: serverTimestamp(),
         markedBy: auth.currentUser?.uid || null
       })
-      
-      // Refresh submissions
-      const submissionsQuery = query(
-        collection(db, 'submissions'),
-        where('subjectId', '==', selectedSubject)
-      )
-      const submissionsSnapshot = await getDocs(submissionsQuery)
-      const submissionsData = submissionsSnapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data()
-      }))
-      setSubmissions(submissionsData)
-      
+      await refreshSubmissions()
       setMessage('Submission marked successfully')
     } catch (err) {
       console.error('Error marking submission:', err)
@@ -1080,38 +1686,71 @@ function Admin() {
     }
   }
 
-  const handleDeleteSubmission = async (submissionId) => {
-    if (!window.confirm('Are you sure you want to delete this student submission? This cannot be undone.')) {
+  const handleMarkStudentHomeworkDone = async (student, group) => {
+    const homework = getHomeworkForStudentInGroup(group, student.id)
+    if (!selectedSubject || !homework?.id) {
+      setMessage('Could not find this homework for the student')
       return
     }
-    
-    setDeletingSubmissionId(submissionId)
+
+    const completionKey = `done:${group.key}:${student.id}`
+    setTogglingHomeworkCompletionKey(completionKey)
     try {
-      await deleteDoc(doc(db, 'submissions', submissionId))
-      
-      // Refresh submissions
-      const submissionsQuery = query(
-        collection(db, 'submissions'),
-        where('subjectId', '==', selectedSubject)
-      )
-      const submissionsSnapshot = await getDocs(submissionsQuery)
-      const submissionsData = submissionsSnapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data()
-      }))
-      setSubmissions(submissionsData)
-      
-      setMessage('Submission deleted successfully')
+      await addDoc(collection(db, 'submissions'), {
+        studentId: student.id,
+        studentName: getStudentDisplayName(student),
+        subjectId: selectedSubject,
+        homeworkId: homework.id,
+        homeworkTitle: group.title || homework.title || 'Untitled Homework',
+        googleDocsUrl: '',
+        submittedAt: serverTimestamp(),
+        completedByAdmin: true,
+        marked: true,
+        markedAt: serverTimestamp(),
+        markedBy: auth.currentUser?.uid || null
+      })
+      await refreshSubmissions()
+      setMessage(`${getStudentDisplayName(student)} marked as done`)
     } catch (err) {
-      console.error('Error deleting submission:', err)
-      setMessage('Failed to delete submission')
+      console.error('Error marking homework as done:', err)
+      setMessage('Failed to mark homework as done')
     } finally {
-      setDeletingSubmissionId(null)
+      setTogglingHomeworkCompletionKey('')
+    }
+  }
+
+  const handleMarkStudentHomeworkNotDone = async (student, submission) => {
+    if (!submission?.id) return
+
+    const hasFile = Boolean(String(submission.googleDocsUrl || '').trim())
+    const confirmMessage = hasFile
+      ? `Mark ${getStudentDisplayName(student)} as not done? This will also remove their submitted file link.`
+      : `Mark ${getStudentDisplayName(student)} as not done?`
+
+    if (!window.confirm(confirmMessage)) {
+      return
+    }
+
+    const completionKey = `undone:${submission.id}`
+    setTogglingHomeworkCompletionKey(completionKey)
+    try {
+      await deleteDoc(doc(db, 'submissions', submission.id))
+      await refreshSubmissions()
+      setMessage(`${getStudentDisplayName(student)} marked as not done`)
+    } catch (err) {
+      console.error('Error marking homework as not done:', err)
+      setMessage('Failed to mark homework as not done')
+    } finally {
+      setTogglingHomeworkCompletionKey('')
     }
   }
 
   const handleSubmitHomework = async (e) => {
     e.preventDefault()
+    if (!teacherCanUpload('homework')) {
+      setMessage('You are not assigned to upload homework for this class')
+      return
+    }
     if (!selectedSubject || !homeworkTitle) {
       setMessage('Please fill in all required fields')
       return
@@ -1119,6 +1758,15 @@ function Admin() {
 
     if (!homeworkFile) {
       setMessage('Please upload a homework file')
+      return
+    }
+
+    if (!examBoard || (!isEnglishSubject() && !tier)) {
+      setMessage('Select the exam board and Foundation or Higher tier before uploading')
+      return
+    }
+    if (isTeacher && !isEnglishSubject() && tier !== teacherProfile?.classTiers?.[selectedSubject]) {
+      setMessage('Select your assigned tier to upload homework')
       return
     }
 
@@ -1135,40 +1783,43 @@ function Admin() {
     setLoading(true)
     setMessage('')
     try {
-      let hidrivePath = null
-      let hidriveFileId = null
+      let r2Key = null
       let attachmentName = null
       let attachmentContentType = null
       let attachmentSize = null
 
       if (homeworkFile) {
         setHomeworkUploadProgress(0)
-        const uploadConfig = await createHidriveUpload({
+        const uploadConfig = await createR2AdminUpload({
+          classGroup: uploadClassGroup,
           subjectId: selectedSubject,
+          examBoard,
+          tier: isEnglishSubject() ? 'all-levels' : tier,
           fileName: homeworkFile.name,
           contentType: homeworkFile.type,
-          uploadType: 'homework'
+          uploadType: 'homework',
+          studentIds: homeworkAudience === 'students'
+            ? selectedHomeworkStudents.map((student) => student.id)
+            : []
         })
 
-        const uploadResult = await uploadFileWithProgress(
+        setHomeworkUploadStage('Uploading homework to R2…')
+        await uploadFileWithProgress(
           homeworkFile,
           uploadConfig,
-          setHomeworkUploadProgress
+          setHomeworkUploadProgress,
+          /\.(mp4|m4v|webm|mov|avi|mkv)$/i.test(homeworkFile.name)
+            ? RECORDING_UPLOAD_TIMEOUT_MS
+            : DEFAULT_UPLOAD_TIMEOUT_MS
         )
-        const uploadResponse = uploadResult?.response
-        hidriveFileId =
-          uploadResponse?.id ||
-          uploadResponse?.pid ||
-          uploadResponse?.file_id ||
-          null
-
-        hidrivePath = uploadConfig.hidrivePath
+        r2Key = uploadConfig.r2Key
         attachmentName = homeworkFile.name
-        attachmentContentType = homeworkFile.type
+        attachmentContentType = uploadConfig.headers?.['Content-Type'] || homeworkFile.type
         attachmentSize = homeworkFile.size
       }
 
       const pendingHomework = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
         title: homeworkTitle,
         description: homeworkDescription,
@@ -1176,8 +1827,9 @@ function Admin() {
         attachmentName,
         attachmentContentType,
         attachmentSize,
-        hidrivePath,
-        hidriveFileId,
+        r2Key,
+        examBoard,
+        tier: isEnglishSubject() ? null : tier,
         fileName: homeworkFile.name,
         visibility: homeworkAudience,
         studentIds: homeworkAudience === 'students'
@@ -1191,18 +1843,23 @@ function Admin() {
         studentEmail: null
       }
 
-      sessionStorage.setItem('pendingHomework', JSON.stringify(pendingHomework))
+      await createHomework(pendingHomework)
       setHomeworkTitle('')
       setHomeworkDescription('')
       setHomeworkDueDate('')
       setHomeworkFile(null)
       setHomeworkUploadProgress(0)
+      setHomeworkUploadStage('Upload complete and published.')
       setHomeworkAudience('subject')
       setSelectedHomeworkStudentIds([])
-      navigate('/admin/homework-share-link', { state: { pendingHomework } })
+      setMessage('Homework uploaded and published successfully!')
     } catch (err) {
       console.error('Error adding homework:', err)
-      setMessage(err?.message || 'Failed to add homework')
+      const errorMessage = err?.message === 'Upload timed out'
+        ? 'The homework upload timed out. Check your connection, then try again.'
+        : err?.message || 'Failed to add homework'
+      setMessage(errorMessage)
+      setHomeworkUploadStage('')
     } finally {
       setLoading(false)
     }
@@ -1210,6 +1867,10 @@ function Admin() {
 
   const handleSubmitResource = async (e) => {
     e.preventDefault()
+    if (!teacherCanUpload('resource')) {
+      setMessage('You are not assigned to upload resources for this class')
+      return
+    }
     if (!selectedSubject || !resourceTitle) {
       setMessage('Please fill in all required fields')
       return
@@ -1220,64 +1881,114 @@ function Admin() {
       return
     }
 
-    if (resourceAudience === 'student' && !selectedResourceStudentId) {
-      setMessage('Please select the student who should receive this resource')
+    if (!examBoard || (!isEnglishSubject() && !tier)) {
+      setMessage('Select the exam board and Foundation or Higher tier before uploading')
+      return
+    }
+
+    if (resourceAudience === 'students' && selectedResourceStudents.length === 0) {
+      setMessage('Please select at least one student who should receive this resource')
+      return
+    }
+
+    if (resourceAudience === 'students' && selectedResourceStudents.length !== selectedResourceStudentIds.length) {
+      setMessage('One or more selected students are no longer enrolled in this subject')
       return
     }
 
     setLoading(true)
     setMessage('')
     try {
-      const selectedResourceStudent = enrolledStudents.find((student) => student.id === selectedResourceStudentId)
       setResourceUploadProgress(0)
-      const uploadConfig = await createHidriveUpload({
+      const uploadConfig = await createR2AdminUpload({
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
+        examBoard,
+        tier: isEnglishSubject() ? 'all-levels' : tier,
         fileName: resourceFile.name,
         contentType: resourceFile.type,
-        uploadType: 'resource'
+        uploadType: 'resource',
+        studentIds: resourceAudience === 'students'
+          ? selectedResourceStudents.map((student) => student.id)
+          : []
       })
 
-      const uploadResult = await uploadFileWithProgress(
+      await uploadFileWithProgress(
         resourceFile,
         uploadConfig,
         setResourceUploadProgress
       )
-      const uploadResponse = uploadResult?.response
-      const hidriveFileId =
-        uploadResponse?.id ||
-        uploadResponse?.pid ||
-        uploadResponse?.file_id ||
-        null
-
       const pendingResource = {
+        classGroup: uploadClassGroup,
         subjectId: selectedSubject,
-        title: resourceTitle,
+        title: resourceTitleWithTopic(
+          resourceTitle,
+          getAqaResourceTopics(selectedSubjectData, examBoard).some((topic) => String(topic.number) === resourceTopic) ? resourceTopic : '',
+          resourceType
+        ),
         description: resourceDescription,
         fileName: resourceFile.name,
         fileContentType: resourceFile.type,
         fileSize: resourceFile.size,
-        hidrivePath: uploadConfig.hidrivePath,
-        hidriveFileId,
+        r2Key: uploadConfig.r2Key,
+        examBoard,
+        tier: isEnglishSubject() ? null : tier,
         visibility: resourceAudience,
-        studentId: resourceAudience === 'student' ? selectedResourceStudentId : null,
-        studentName: resourceAudience === 'student' ? getStudentDisplayName(selectedResourceStudent) : null,
-        studentEmail: resourceAudience === 'student' ? selectedResourceStudent?.email || null : null
+        studentIds: resourceAudience === 'students'
+          ? selectedResourceStudents.map((student) => student.id)
+          : [],
+        studentNames: resourceAudience === 'students'
+          ? selectedResourceStudents.map((student) => getStudentDisplayName(student))
+          : [],
+        studentId: null,
+        studentName: null,
+        studentEmail: null
       }
 
-      sessionStorage.setItem('pendingResource', JSON.stringify(pendingResource))
+      await createResource(pendingResource)
       setResourceTitle('')
       setResourceDescription('')
+      setResourceTopic('')
+      setResourceType('')
       setResourceFile(null)
       setResourceUploadProgress(0)
       setResourceAudience('subject')
-      setSelectedResourceStudentId('')
-      navigate('/admin/resource-share-link', { state: { pendingResource } })
+      setSelectedResourceStudentIds([])
+      setMessage('Resource uploaded and published successfully!')
     } catch (err) {
       console.error('Error adding resource:', err)
       setMessage(err?.message || 'Failed to add resource')
     } finally {
       setLoading(false)
     }
+  }
+
+  const signOut = async () => {
+    await auth.signOut()
+    navigate('/login', { replace: true })
+  }
+
+  const changeTutorTab = (next, subjectId = selectedSubject) => {
+    const hasDraft = (activeTab === 'recording' && (recordingFile || recordingTitle)) ||
+      (activeTab === 'homework' && (homeworkFile || homeworkTitle || homeworkDescription || homeworkDueDate)) ||
+      (activeTab === 'resource' && (resourceFile || resourceTitle || resourceDescription || resourceType || resourceTopic))
+    if (hasDraft && !window.confirm('Discard this unfinished upload?')) return
+    if (hasDraft) {
+      setRecordingTitle('')
+      setRecordingFile(null)
+      setHomeworkTitle('')
+      setHomeworkDescription('')
+      setHomeworkDueDate('')
+      setHomeworkFile(null)
+      setResourceTitle('')
+      setResourceDescription('')
+      setResourceType('')
+      setResourceTopic('')
+      setResourceFile(null)
+    }
+    setMessage('')
+    setSelectedSubject(subjectId)
+    setActiveTab(next)
   }
 
   if (checkingAuth) {
@@ -1297,107 +2008,110 @@ function Admin() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-gray-900">Admin Panel</h1>
-            <button
-              onClick={async () => {
-                await auth.signOut()
-                navigate('/login', { replace: true })
-              }}
-              className="text-gray-600 hover:text-gray-900 underline text-sm"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
+      <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
+        <PanelHeader
+          isTeacher={isTeacher}
+          name={teacherProfile?.name || teacherProfile?.displayName}
+          openHandbook={() => setShowTutorHandbook(true)}
+          signOut={signOut}
+        />
 
-        {/* Tabs */}
-        <div className="flex gap-2 mb-6 flex-wrap">
-          <button
-            onClick={() => setActiveTab('recording')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'recording'
-                ? 'bg-blue-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
+        {isTeacher && showTutorHandbook && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-3 backdrop-blur-sm sm:p-6"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setShowTutorHandbook(false)
+            }}
           >
-            <Video className="h-4 w-4" />
-            Add Recording
-          </button>
-          <button
-            onClick={() => setActiveTab('homework')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'homework'
-                ? 'bg-green-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <FileText className="h-4 w-4" />
-            Add Homework
-          </button>
-          <button
-            onClick={() => setActiveTab('resource')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'resource'
-                ? 'bg-amber-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <BookOpen className="h-4 w-4" />
-            Add Resource
-          </button>
-          <button
-            onClick={() => setActiveTab('approve')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition relative ${
-              activeTab === 'approve'
-                ? 'bg-purple-600 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <CheckCircle className="h-4 w-4" />
-            Approve Recordings
-            {pendingRecordings.length > 0 && (
-              <span className="ml-1 bg-red-500 text-white text-xs rounded-full px-2 py-0.5">
-                {pendingRecordings.length}
-              </span>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="tutor-handbook-title"
+              className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+            >
+              <div className="shrink-0 border-b border-blue-100 border-t-4 border-t-blue-600 bg-white px-5 py-5 sm:px-8 sm:py-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="rounded-lg bg-blue-50 p-2.5 ring-1 ring-blue-100">
+                      <BookOpen className="h-6 w-6 text-blue-600" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-blue-700">MySchola tutor resources</p>
+                      <h2 id="tutor-handbook-title" className="mt-1 text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">Tutor Handbook</h2>
+                      <p className="mt-1 text-sm text-gray-600">The essential expectations for every MySchola lesson.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowTutorHandbook(false)}
+                    aria-label="Close Tutor Handbook"
+                    className="rounded-lg p-2 text-gray-500 transition hover:bg-blue-50 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <XCircle className="h-6 w-6" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-y-auto bg-gray-50 px-5 py-6 sm:px-8">
+                <div className="rounded-lg border border-blue-100 bg-blue-50 p-5 text-sm leading-6 text-gray-700">
+                  <h3 className="font-semibold text-gray-900">Welcome to MySchola</h3>
+                  <p className="mt-2">Welcome to the MySchola tutor team. MySchola provides online GCSE tuition through small group and 1-to-1 lessons, helping students improve their understanding, confidence and exam performance.</p>
+                  <p className="mt-2">Our aim is to provide students with high-quality teaching, structured support and a consistent learning experience. As a MySchola tutor, your role is to deliver excellent lessons and support students academically, while the MySchola co-founder and admin team manage operations, parent communication and student administration.</p>
+                </div>
+
+                <div className="mt-5 space-y-4">
+                  {TUTOR_HANDBOOK_FULL_SECTIONS.map((section) => (
+                    <article key={section.number} className="rounded-lg border border-gray-200 bg-white p-5">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-600 text-xs font-bold text-white">{section.number}</span>
+                        <h3 className="text-base font-semibold text-gray-900">{section.title}</h3>
+                      </div>
+                      {section.paragraphs?.map((paragraph) => <p key={paragraph} className="mt-3 text-sm leading-6 text-gray-600">{paragraph}</p>)}
+                      {section.intro && <p className="mt-3 text-sm leading-6 text-gray-600">{section.intro}</p>}
+                      {section.numbered && <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-gray-700">{section.numbered.map((item) => <li key={item}>{item}</li>)}</ol>}
+                      {section.subheading && <h4 className="mt-4 text-sm font-bold text-gray-900">{section.subheading}</h4>}
+                      {section.bullets && <ul className="mt-3 space-y-2">{section.bullets.map((item) => <li key={item} className="flex items-start gap-2 text-sm leading-6 text-gray-700"><CheckCircle className="mt-1 h-4 w-4 shrink-0 text-green-500" aria-hidden="true" /><span>{item}</span></li>)}</ul>}
+                      {section.subheadingTwo && <h4 className="mt-5 text-sm font-bold text-gray-900">{section.subheadingTwo}</h4>}
+                      {section.bulletsTwo && <ul className="mt-3 space-y-2">{section.bulletsTwo.map((item) => <li key={item} className="flex items-start gap-2 text-sm leading-6 text-gray-700"><CheckCircle className="mt-1 h-4 w-4 shrink-0 text-green-500" aria-hidden="true" /><span>{item}</span></li>)}</ul>}
+                      {section.subsections && <div className="mt-4 grid gap-4 md:grid-cols-3">{section.subsections.map((subsection) => <div key={subsection.title} className="rounded-lg bg-slate-50 p-4"><h4 className="font-semibold text-slate-900">{subsection.title}</h4><p className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Current focus</p><ul className="mt-2 space-y-1.5 text-sm text-slate-600">{subsection.bullets.map((item) => <li key={item}>• {item}</li>)}</ul><p className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Lessons should focus on</p><ul className="mt-2 space-y-1.5 text-sm text-slate-600">{subsection.focus.map((item) => <li key={item}>• {item}</li>)}</ul>{subsection.extra && <p className="mt-3 text-sm leading-6 text-slate-600">{subsection.extra}</p>}</div>)}</div>}
+                      {section.checklist && <div className="mt-4 grid gap-3 md:grid-cols-3">{section.checklist.map((group) => <div key={group.title} className="rounded-lg border border-emerald-100 bg-emerald-50 p-4"><h4 className="font-semibold text-emerald-950">{group.title}</h4><ul className="mt-3 space-y-2 text-sm text-emerald-900">{group.items.map((item) => <li key={item} className="flex gap-2"><CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />{item}</li>)}</ul></div>)}</div>}
+                      {section.callout && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950"><span className="font-semibold">Example: </span>“{section.callout}”</p>}
+                      {section.outro && <p className="mt-4 text-sm leading-6 text-gray-600">{section.outro}</p>}
+                    </article>
+                  ))}
+                </div>
+
+                <div className="mt-5 rounded-lg border border-blue-100 bg-blue-50 p-5 text-center text-sm text-gray-700">
+                  <h3 className="font-semibold text-gray-900">Thank you for being part of the MySchola tutor team.</h3>
+                  <p className="mt-2 leading-6">By working together, tutors and the MySchola team can provide students with a high-quality GCSE learning experience and help them achieve their goals.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="xl:grid xl:grid-cols-[224px_minmax(0,1fr)] xl:gap-6">
+          <PanelNavigation
+            label={isAdmin ? 'Admin sections' : 'Tutor sections'}
+            sections={isAdmin ? adminSections : tutorSections(teacherCanUpload, canViewHomework, canManageClassMaterials)}
+            activeTab={activeTab}
+            onSelect={isAdmin ? setActiveTab : changeTutorTab}
+            busy={isTeacher && (loading || !teacherClasses.some(course => course.id === selectedSubject))}
+          />
+          <div className="min-w-0">
+            {isTeacher && (
+              <TutorPanel
+                classes={teacherClasses}
+                rosters={teacherRosters}
+                loading={teacherRostersLoading}
+                retry={() => setRosterRefresh(value => value + 1)}
+                selectedSubject={selectedSubject}
+                chooseClass={id => changeTutorTab(activeTab, id)}
+                tab={activeTab}
+                busy={loading}
+              />
             )}
-          </button>
-          <button
-            onClick={() => setActiveTab('manage')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'manage'
-                ? 'bg-slate-800 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Video className="h-4 w-4" />
-            Manage Recordings
-          </button>
-          <button
-            onClick={() => setActiveTab('manage-homework')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'manage-homework'
-                ? 'bg-emerald-700 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <FileText className="h-4 w-4" />
-            Manage Homework
-          </button>
-          <button
-            onClick={() => setActiveTab('view-submissions')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition ${
-              activeTab === 'view-submissions'
-                ? 'bg-purple-700 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            View Submissions
-          </button>
-        </div>
 
         {message && (
           <div className={`mb-6 p-4 rounded-lg ${
@@ -1410,37 +2124,74 @@ function Admin() {
         )}
 
         {/* Subject Selection */}
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Select Subject
+        {activeTab === 'school' && isAdmin && <SchoolAdmin />}
+        {isAdmin && !['class-groups', 'school'].includes(activeTab) && (
+        <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:px-6">
+          <label htmlFor="admin-subject" className="mb-2 block text-sm font-semibold text-slate-700">
+            {activeTab === 'view-submissions' ? 'Homework subject' : 'Subject'}
           </label>
           <select
+            id="admin-subject"
             value={selectedSubject}
             onChange={(e) => {
               setSelectedSubject(e.target.value)
               setSelectedHomeworkStudentIds([])
+              setSelectedResourceStudentIds([])
             }}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:ring-2 focus:ring-blue-500"
           >
-            {subjects.map(subject => (
+            {subjects.filter((subject) => !isCrashCourseSubject(subject)).map(subject => (
               <option key={subject.id} value={subject.id}>
                 {getSubjectOptionLabel(subject)}
               </option>
             ))}
           </select>
-          {selectedSubject && (
-            <p className="mt-2 text-xs text-gray-500">
-              Selected subject ID: <code>{selectedSubject}</code>
+          {showManageTierFilter && (
+            <div className="mt-4" role="group" aria-label="Course tier">
+              <p className="mb-2 text-sm font-semibold text-slate-700">Course tier</p>
+              <div className="flex flex-wrap gap-2">
+                {[['all', 'All'], ['Foundation', 'Foundation'], ['Higher', 'Higher']].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setManageTierFilter(value)}
+                    className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                      manageTierFilter === value
+                        ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+                        : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                Choose Foundation or Higher to view that course separately.
+              </p>
+            </div>
+          )}
+          {isUploadTab && groupOptions.length > 0 && <label className="mt-3 block text-sm font-medium">
+            Class group
+            <select className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
+              value={uploadClassGroup} onChange={e => setGroupSelection(e.target.value)}>
+              <option value="">Mixed years</option>
+              {groupOptions.map(c => <option value={c.classGroup} key={c.classGroup}>{groupLabel(c.classGroup)}</option>)}
+            </select>
+          </label>}
+          {activeTab === 'view-submissions' && (
+            <p className="mt-2 text-sm text-slate-600">
+              Submissions are shown for the selected subject only.
             </p>
           )}
         </div>
+        )}
 
         {/* Recording Form */}
         {activeTab === 'recording' && (
           <form onSubmit={handleSubmitRecording} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Add New Recording</h2>
             <p className="text-sm text-gray-600 mb-6">
-              Recordings will be pending approval before students can view them.
+              Students can watch a recording once an administrator approves it in Manage Recordings.
             </p>
             
             <div className="space-y-4">
@@ -1468,10 +2219,14 @@ function Admin() {
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                   required
                 >
-                  <option value="">Select Exam Board</option>
-                  <option value="AQA">AQA</option>
-                  <option value="Edexcel">Edexcel</option>
+                  {!lockedExamBoard && <option value="">Select Exam Board</option>}
+                  {examBoardOptions.map((board) => (
+                    <option key={board} value={board}>{board}</option>
+                  ))}
                 </select>
+                {lockedExamBoard && (
+                  <p className="mt-1 text-xs text-gray-500">{lockedExamBoard} is the only exam board for this subject.</p>
+                )}
               </div>
 
               {!isEnglishSubject() && (
@@ -1481,7 +2236,7 @@ function Admin() {
                   </label>
                   <select
                     value={tier}
-                    onChange={(e) => setTier(e.target.value)}
+                    disabled={isTeacher} onChange={(e) => setTier(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                     required
                   >
@@ -1531,10 +2286,14 @@ function Admin() {
                         onChange={(e) => setSelectedRecordingStudentId(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                         required
-                        disabled={subjectStudentsLoading}
+                        disabled={subjectStudentsLoading || !recipientRosterReady}
                       >
                         <option value="">
-                          {subjectStudentsLoading ? 'Loading students...' : 'Select student'}
+                          {subjectStudentsLoading
+                            ? 'Loading students...'
+                            : recipientRosterReady
+                              ? 'Select student'
+                              : 'Select the exam board and tier first'}
                         </option>
                         {enrolledStudents.map((student) => (
                           <option key={student.id} value={student.id}>
@@ -1542,7 +2301,12 @@ function Admin() {
                           </option>
                         ))}
                       </select>
-                      {!subjectStudentsLoading && enrolledStudents.length === 0 && (
+                      {!subjectStudentsLoading && !recipientRosterReady && (
+                        <p className="mt-2 text-sm text-blue-700">
+                          Select the exam board and tier to show only students on that course route.
+                        </p>
+                      )}
+                      {!subjectStudentsLoading && recipientRosterReady && enrolledStudents.length === 0 && (
                         <p className="mt-2 text-sm text-red-600">
                           No students are enrolled in subject ID <code>{selectedSubject}</code> yet.
                         </p>
@@ -1553,7 +2317,7 @@ function Admin() {
               )}
               
               <div className="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-700">
-                After upload, you will be taken to a new page to paste the HiDrive share link.
+                Your video stays private while it awaits review.
               </div>
 
               <div>
@@ -1582,115 +2346,23 @@ function Admin() {
               className="mt-6 w-full bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Save className="h-4 w-4" />
-              {loading ? 'Adding...' : 'Add Recording (Pending Approval)'}
+              {loading ? 'Adding...' : 'Publish Recording'}
             </button>
           </form>
-        )}
-
-        {/* Approval Tab */}
-        {activeTab === 'approve' && (
-          <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-            <h2 className="text-xl font-semibold text-gray-900 mb-4">Approve Recordings</h2>
-            <p className="text-sm text-gray-600 mb-6">
-              Review and approve pending recordings. Only approved recordings will be visible to students.
-            </p>
-
-            {pendingRecordingsLoading ? (
-              <div className="text-center py-8 text-gray-600">
-                Loading pending recordings...
-              </div>
-            ) : pendingRecordings.length === 0 ? (
-              <div className="text-center py-8">
-                <CheckCircle className="h-12 w-12 text-green-500 mx-auto mb-4" />
-                <p className="text-gray-600">No pending recordings to approve.</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {pendingRecordings.map((recording) => (
-                  <div
-                    key={recording.id}
-                    className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                          {recording.title}
-                        </h3>
-                        <div className="space-y-1 text-sm text-gray-600">
-                          <p><span className="font-medium">Subject:</span> {recording.subjectName}</p>
-                          <p><span className="font-medium">Exam Board:</span> {recording.examBoard}</p>
-                          {recording.tier && (
-                            <p><span className="font-medium">Tier:</span> {recording.tier}</p>
-                          )}
-                          {recording.visibility === 'student' && (
-                            <p>
-                              <span className="font-medium">Student:</span>{' '}
-                              {recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'}
-                            </p>
-                          )}
-                          {recording.date && (
-                            <p><span className="font-medium">Date:</span> {
-                              recording.date.toDate ? 
-                                recording.date.toDate().toLocaleDateString('en-GB') : 
-                                'N/A'
-                            }</p>
-                          )}
-                        </div>
-                        <a
-                          href={recording.videoUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm mt-2"
-                        >
-                          <Video className="h-4 w-4" />
-                          Preview Video
-                        </a>
-                      </div>
-                      <div className="flex gap-2 ml-4">
-                        <button
-                          onClick={() => handleApproveRecording(recording.id)}
-                          className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition flex items-center gap-2"
-                        >
-                          <CheckCircle className="h-4 w-4" />
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => handleRejectRecording(recording.id)}
-                          className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition"
-                        >
-                          Reject
-                        </button>
-                        {isAdmin && (
-                          <button
-                            onClick={() => handleDeleteRecording(recording.id, recording.title)}
-                            disabled={deletingRecordingId === getRecordingDeleteKey(recording.id)}
-                            className="px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-black transition flex items-center gap-2 disabled:opacity-50"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                            {deletingRecordingId === getRecordingDeleteKey(recording.id) ? 'Deleting...' : 'Delete'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         )}
 
         {activeTab === 'manage' && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 className="text-xl font-semibold text-gray-900">Manage Recordings</h2>
+                <h2 className="text-xl font-semibold text-gray-900">{isTeacher ? 'Class recordings' : 'Manage Recordings'}</h2>
                 <p className="text-sm text-gray-600 mt-1">
-                  Review subject-wide and student-specific recordings for the selected subject.
+                  {isTeacher ? 'Open a recording to review the lesson.' : 'Review recordings and check student access below.'}
                 </p>
               </div>
               {!isAdmin && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-md px-3 py-2">
-                  Delete is limited to admin accounts.
+                  Only administrators can delete recordings.
                 </div>
               )}
             </div>
@@ -1699,17 +2371,19 @@ function Admin() {
               <div className="text-center py-8 text-gray-600">
                 Loading recordings...
               </div>
-            ) : managedRecordings.length === 0 ? (
+            ) : visibleManagedRecordings.length === 0 ? (
               <div className="text-center py-8">
                 <Video className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-600">No recordings found for this subject.</p>
+                <p className="text-gray-600">No recordings found for this course tier.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {managedRecordings.map((recording) => {
+                {visibleManagedRecordings.map((recording) => {
                   const targetStudents = getRecordingTargetStudents(recording, enrolledStudents)
-                  const accessStudents = targetStudents.filter((student) => !isRecordingHiddenForStudent(recording, student))
-                  const removedStudents = targetStudents.filter((student) => isRecordingHiddenForStudent(recording, student))
+                  const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(recording, student))
+                  const isPublished = recording.approvalStatus === 'approved'
+                  const accessStudents = matchingStudents.filter((student) => isPublished && !isRecordingHiddenForStudent(recording, student))
+                  const removedStudents = matchingStudents.filter((student) => isRecordingHiddenForStudent(recording, student))
 
                   return (
                     <div
@@ -1722,9 +2396,7 @@ function Admin() {
                             <h3 className="text-lg font-semibold text-gray-900">
                               {recording.title}
                             </h3>
-                            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${getStatusStyles(recording.approvalStatus)}`}>
-                              {recording.approvalStatus || 'approved'}
-                            </span>
+                            {renderCourseTierBadge(recording.tier, recording.subjectId, !recording.r2Key)}
                             {recording.visibility === 'student' && (
                               <span className="inline-flex items-center rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700">
                                 Specific student
@@ -1735,10 +2407,12 @@ function Admin() {
                           <div className="space-y-1 text-sm text-gray-600">
                             <p>
                               <span className="font-medium">Access:</span>{' '}
-                              {recording.visibility === 'student'
-                                ? recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'
-                                : `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`}
-                              {removedStudents.length > 0 && (
+                              {!isPublished ? 'Private until approved' : recording.visibility === 'student'
+                                ? isTeacher ? 'Specific student' : recording.studentName || recording.studentEmail || recording.studentId || 'Specific student'
+                                : isAdmin
+                                  ? `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`
+                                  : `All enrolled ${recording.tier ? `${recording.tier} ` : ''}students in this class`}
+                              {isAdmin && removedStudents.length > 0 && (
                                 <span className="text-red-600">, {removedStudents.length} removed</span>
                               )}
                             </p>
@@ -1752,25 +2426,42 @@ function Admin() {
                             )}
                           </div>
 
-                          {recording.videoUrl && (
-                            <a
-                              href={recording.videoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm mt-3"
+                          <div className="my-3 flex flex-wrap items-center gap-2 text-sm">
+                            <span className="font-medium text-gray-700">{groupLabel(recording.classGroup)}</span>
+                            <span className={'rounded-full px-3 py-1 text-xs font-semibold ' + (isPublished
+                              ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-900')}>
+                              {isPublished ? 'Approved' : recording.approvalStatus === 'rejected' ? 'Rejected' : 'Awaiting approval'}
+                            </span>
+                            {isAdmin && !isPublished && <button disabled={Boolean(reviewing)}
+                              onClick={() => reviewRecording(recording, 'approved')}
+                              className="rounded-lg bg-green-700 px-3 py-1.5 text-white disabled:opacity-50">Approve</button>}
+                            {isAdmin && recording.approvalStatus !== 'rejected' && <button disabled={Boolean(reviewing)}
+                              onClick={() => reviewRecording(recording, 'rejected')}
+                              className="rounded-lg border border-red-200 px-3 py-1.5 text-red-700 disabled:opacity-50">
+                              {isPublished ? 'Withdraw approval' : 'Reject'}
+                            </button>}
+                          </div>
+                          {(recording.videoUrl || recording.r2Key) && (
+                            <button
+                              type="button"
+                              onClick={() => openManagedMaterial(recording, 'recording')}
+                              disabled={openingMaterialKey === `recording:${getRecordingCollection(recording)}:${recording.id}`}
+                              className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm mt-3 disabled:opacity-50"
                             >
                               <Video className="h-4 w-4" />
-                              Preview Video
-                            </a>
+                              {openingMaterialKey === `recording:${getRecordingCollection(recording)}:${recording.id}` ? 'Opening…' : 'Preview Video'}
+                            </button>
                           )}
 
+                          {isAdmin && (
                           <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                               <h4 className="text-sm font-semibold text-gray-900">Student Access</h4>
                               <span className="text-xs text-gray-500">
-                                {accessStudents.length} active / {targetStudents.length} total
+                                {accessStudents.length} can access / {targetStudents.length} students listed
                               </span>
                             </div>
+                            <p className="mb-3 text-xs text-gray-600">Each student&apos;s tier and exam board must match this recording. Students on another course cannot access it.</p>
 
                             {subjectStudentsLoading ? (
                               <p className="text-sm text-gray-600">Loading students...</p>
@@ -1781,24 +2472,30 @@ function Admin() {
                                 {targetStudents.map((student) => {
                                   const isHidden = isRecordingHiddenForStudent(recording, student)
                                   const hiddenByKeyword = isRecordingHiddenByTitleKeyword(recording, student)
+                                  const courseRestriction = getStudentCourseRestriction(recording, student)
+                                  const canAccess = !courseRestriction && !isHidden && isPublished
                                   const removeKey = getRecordingAccessKey(recording.id, student.id, 'remove')
                                   const restoreKey = getRecordingAccessKey(recording.id, student.id, 'restore')
 
                                   return (
                                     <div key={student.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-white px-3 py-2 border border-gray-200">
                                       <div className="min-w-0">
-                                        <p className="text-sm font-medium text-gray-900">{getStudentDisplayName(student)}</p>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <p className="text-sm font-medium text-gray-900">{getStudentDisplayName(student)}</p>
+                                          {renderCourseTierBadge(student.subjectSettings?.[recording.subjectId]?.tier, recording.subjectId)}
+                                          <span className="text-xs text-gray-500">{student.subjectSettings?.[recording.subjectId]?.examBoard || 'Exam board not set'}</span>
+                                        </div>
                                         {student.email && (
                                           <p className="text-xs text-gray-500">{student.email}</p>
                                         )}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
-                                          isHidden ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+                                          courseRestriction ? 'bg-slate-100 text-slate-700' : isHidden ? 'bg-red-100 text-red-700' : canAccess ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'
                                         }`}>
-                                          {isHidden ? 'Access removed' : 'Can access'}
+                                          {courseRestriction || (isHidden ? 'Access removed' : canAccess ? 'Can access' : 'Unavailable')}
                                         </span>
-                                        {isAdmin && !isHidden && (
+                                        {isAdmin && !courseRestriction && !isHidden && (
                                           <button
                                             type="button"
                                             onClick={() => handleRemoveRecordingAccess(recording, student)}
@@ -1808,7 +2505,7 @@ function Admin() {
                                             {updatingRecordingAccessKey === removeKey ? 'Removing...' : 'Remove access'}
                                           </button>
                                         )}
-                                        {isAdmin && isHidden && !hiddenByKeyword && (
+                                        {isAdmin && !courseRestriction && isHidden && !hiddenByKeyword && (
                                           <button
                                             type="button"
                                             onClick={() => handleRestoreRecordingAccess(recording, student)}
@@ -1828,6 +2525,7 @@ function Admin() {
                               </div>
                             )}
                           </div>
+                          )}
                         </div>
 
                         {isAdmin && (
@@ -1849,13 +2547,13 @@ function Admin() {
           </div>
         )}
 
-        {activeTab === 'manage-homework' && (
+        {activeTab === 'manage-homework' && canViewHomework && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h2 className="text-xl font-semibold text-gray-900">Manage Homework</h2>
+                <h2 className="text-xl font-semibold text-gray-900">{isTeacher ? 'Class homework' : 'Manage Homework'}</h2>
                 <p className="text-sm text-gray-600 mt-1">
-                  Review homework for the selected subject, open the attachment, and remove work that should no longer appear to students.
+                  {isTeacher ? 'View assignments and due dates for this class.' : 'Review homework and check student access below.'}
                 </p>
               </div>
             </div>
@@ -1864,18 +2562,19 @@ function Admin() {
               <div className="text-center py-8 text-gray-600">
                 Loading homework...
               </div>
-            ) : managedHomeworks.length === 0 ? (
+            ) : visibleManagedHomeworks.length === 0 ? (
               <div className="text-center py-8">
                 <FileText className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-600">No homework found for this subject.</p>
+                <p className="text-gray-600">No homework found for this course tier.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {managedHomeworks.map((homework) => {
+                {visibleManagedHomeworks.map((homework) => {
                   const overdue = isHomeworkOverdue(homework.dueDate)
                   const targetStudents = getHomeworkTargetStudents(homework, enrolledStudents)
-                  const accessStudents = targetStudents.filter((student) => !isHomeworkHiddenForStudent(homework, student))
-                  const removedStudents = targetStudents.filter((student) => isHomeworkHiddenForStudent(homework, student))
+                  const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(homework, student))
+                  const accessStudents = matchingStudents.filter((student) => !isHomeworkHiddenForStudent(homework, student))
+                  const removedStudents = matchingStudents.filter((student) => isHomeworkHiddenForStudent(homework, student))
 
                   return (
                     <div
@@ -1888,6 +2587,7 @@ function Admin() {
                             <h3 className="text-lg font-semibold text-gray-900">
                               {homework.title}
                             </h3>
+                            {renderCourseTierBadge(homework.tier, homework.subjectId, !homework.r2Key)}
                             {overdue && (
                               <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-red-100 text-red-700">
                                 Overdue
@@ -1910,9 +2610,11 @@ function Admin() {
                             <p>
                               <span className="font-medium">Access:</span>{' '}
                               {homework.visibility === 'student'
-                                ? homework.studentName || homework.studentEmail || homework.studentId || 'Specific student'
-                                : `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`}
-                              {removedStudents.length > 0 && (
+                                ? isTeacher ? 'Specific student' : homework.studentName || homework.studentEmail || homework.studentId || 'Specific student'
+                                : isAdmin
+                                  ? `${accessStudents.length} student${accessStudents.length === 1 ? '' : 's'} can see this`
+                                  : `All enrolled ${homework.tier ? `${homework.tier} ` : ''}students in this class`}
+                              {isAdmin && removedStudents.length > 0 && (
                                 <span className="text-red-600">, {removedStudents.length} removed</span>
                               )}
                             </p>
@@ -1920,6 +2622,8 @@ function Admin() {
                               <Clock className="h-4 w-4 text-gray-400" />
                               <span><span className="font-medium">Due:</span> {formatHomeworkDate(homework.dueDate)}</span>
                             </p>
+                            <p><span className="font-medium">Class:</span> {groupLabel(homework.classGroup)}</p>
+                            <p><span className="font-medium">Exam Board:</span> {homework.examBoard || 'Not set'}</p>
                             {homework.attachmentName && (
                               <p><span className="font-medium">File:</span> {homework.attachmentName}</p>
                             )}
@@ -1928,25 +2632,27 @@ function Admin() {
                             )}
                           </div>
 
-                          {homework.attachmentUrl && (
-                            <a
-                              href={homework.attachmentUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-2 text-green-700 hover:text-green-800 text-sm mt-3"
+                          {(homework.attachmentUrl || homework.r2Key) && (
+                            <button
+                              type="button"
+                              onClick={() => openManagedMaterial(homework, 'homework')}
+                              disabled={openingMaterialKey === `homework:${getHomeworkCollection(homework)}:${homework.id}`}
+                              className="inline-flex items-center gap-2 text-green-700 hover:text-green-800 text-sm mt-3 disabled:opacity-50"
                             >
                               <Download className="h-4 w-4" />
-                              Open Attachment
-                            </a>
+                              {openingMaterialKey === `homework:${getHomeworkCollection(homework)}:${homework.id}` ? 'Opening…' : 'Open Attachment'}
+                            </button>
                           )}
 
+                          {isAdmin && (
                           <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                               <h4 className="text-sm font-semibold text-gray-900">Student Access</h4>
                               <span className="text-xs text-gray-500">
-                                {accessStudents.length} active / {targetStudents.length} total
+                                {accessStudents.length} can access / {targetStudents.length} students listed
                               </span>
                             </div>
+                            <p className="mb-3 text-xs text-gray-600">Each student&apos;s tier and exam board must match this homework. Students on another course cannot access it.</p>
 
                             {subjectStudentsLoading ? (
                               <p className="text-sm text-gray-600">Loading students...</p>
@@ -1957,24 +2663,29 @@ function Admin() {
                                 {targetStudents.map((student) => {
                                   const isHidden = isHomeworkHiddenForStudent(homework, student)
                                   const hiddenByKeyword = isHomeworkHiddenByTitleKeyword(homework, student)
+                                  const courseRestriction = getStudentCourseRestriction(homework, student)
                                   const removeKey = getHomeworkAccessKey(homework.id, student.id, 'remove')
                                   const restoreKey = getHomeworkAccessKey(homework.id, student.id, 'restore')
 
                                   return (
                                     <div key={student.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-white px-3 py-2 border border-gray-200">
                                       <div className="min-w-0">
-                                        <p className="text-sm font-medium text-gray-900">{getStudentDisplayName(student)}</p>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <p className="text-sm font-medium text-gray-900">{getStudentDisplayName(student)}</p>
+                                          {renderCourseTierBadge(student.subjectSettings?.[homework.subjectId]?.tier, homework.subjectId)}
+                                          <span className="text-xs text-gray-500">{student.subjectSettings?.[homework.subjectId]?.examBoard || 'Exam board not set'}</span>
+                                        </div>
                                         {student.email && (
                                           <p className="text-xs text-gray-500">{student.email}</p>
                                         )}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
-                                          isHidden ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
+                                          courseRestriction ? 'bg-slate-100 text-slate-700' : isHidden ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
                                         }`}>
-                                          {isHidden ? 'Access removed' : 'Can access'}
+                                          {courseRestriction || (isHidden ? 'Access removed' : 'Can access')}
                                         </span>
-                                        {isAdmin && !isHidden && (
+                                        {isAdmin && !courseRestriction && !isHidden && (
                                           <button
                                             type="button"
                                             onClick={() => handleRemoveHomeworkAccess(homework, student)}
@@ -1984,7 +2695,7 @@ function Admin() {
                                             {updatingHomeworkAccessKey === removeKey ? 'Removing...' : 'Remove access'}
                                           </button>
                                         )}
-                                        {isAdmin && isHidden && !hiddenByKeyword && (
+                                        {isAdmin && !courseRestriction && isHidden && !hiddenByKeyword && (
                                           <button
                                             type="button"
                                             onClick={() => handleRestoreHomeworkAccess(homework, student)}
@@ -2004,16 +2715,17 @@ function Admin() {
                               </div>
                             )}
                           </div>
+                          )}
                         </div>
 
-                        <button
+                        {canDelete(homework) && <button
                           onClick={() => handleDeleteHomework(homework.id, homework.title, getHomeworkCollection(homework))}
                           disabled={deletingHomeworkId === getHomeworkDeleteKey(homework.id, getHomeworkCollection(homework))}
                           className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition disabled:opacity-50 whitespace-nowrap"
                         >
                           <Trash2 className="h-4 w-4" />
                           {deletingHomeworkId === getHomeworkDeleteKey(homework.id, getHomeworkCollection(homework)) ? 'Deleting...' : 'Delete'}
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   )
@@ -2024,7 +2736,7 @@ function Admin() {
         )}
 
         {/* Homework Form */}
-        {activeTab === 'homework' && (
+        {teacherCanUpload('homework') && activeTab === 'homework' && (
           <form onSubmit={handleSubmitHomework} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Add New Homework</h2>
             
@@ -2066,6 +2778,29 @@ function Admin() {
                 />
               </div>
 
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Exam Board *</label>
+                  <select value={examBoard} onChange={(e) => setExamBoard(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                    {!lockedExamBoard && <option value="">Select Exam Board</option>}
+                    {examBoardOptions.map((board) => (
+                      <option key={board} value={board}>{board}</option>
+                    ))}
+                  </select>
+                  {lockedExamBoard && (
+                    <p className="mt-1 text-xs text-gray-500">{lockedExamBoard} is the only exam board for this subject.</p>
+                  )}
+                </div>
+                {!isEnglishSubject() && <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Tier *</label>
+                  <select value={tier} disabled={isTeacher} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                    <option value="">Select Tier</option>
+                    <option value="Foundation">Foundation</option>
+                    <option value="Higher">Higher</option>
+                  </select>
+                </div>}
+              </div>
+
               {isAdmin && (
                 <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
                   <div>
@@ -2104,7 +2839,7 @@ function Admin() {
                         <button
                           type="button"
                           onClick={() => setSelectedHomeworkStudentIds(enrolledStudents.map((student) => student.id))}
-                          disabled={subjectStudentsLoading || enrolledStudents.length === 0 || allHomeworkStudentsSelected}
+                          disabled={subjectStudentsLoading || !recipientRosterReady || enrolledStudents.length === 0 || allHomeworkStudentsSelected}
                           className="px-3 py-1.5 text-sm font-medium text-green-700 border border-green-200 rounded-md hover:bg-green-50 disabled:opacity-50"
                         >
                           Select all
@@ -2121,6 +2856,10 @@ function Admin() {
                       <div className="max-h-64 space-y-2 overflow-y-auto rounded-md border border-gray-300 bg-white p-3">
                         {subjectStudentsLoading ? (
                           <p className="text-sm text-gray-600">Loading students...</p>
+                        ) : !recipientRosterReady ? (
+                          <p className="text-sm text-blue-700">
+                            Select the exam board and tier to show only students on that course route.
+                          </p>
                         ) : enrolledStudents.length === 0 ? (
                           <p className="text-sm text-red-600">
                             No students are enrolled in subject ID <code>{selectedSubject}</code> yet.
@@ -2156,21 +2895,31 @@ function Admin() {
                 </label>
                 <input
                   type="file"
+                  accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.mp4,.m4v,.webm,.mov,.avi,.mkv"
                   required
                   onChange={(e) => {
                     const file = e.target.files?.[0] || null
                     setHomeworkFile(file)
                     setHomeworkUploadProgress(0)
+                    setHomeworkUploadStage('')
                   }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
                 />
-                {homeworkUploadProgress > 0 && homeworkUploadProgress < 100 && (
-                  <p className="text-sm text-gray-600 mt-2">Uploading... {homeworkUploadProgress}%</p>
+                <p className="text-sm text-gray-600 mt-2">
+                  Upload a PDF, Office document or video. MP4 and WebM work best for browser previews.
+                </p>
+                {loading && homeworkUploadStage && (
+                  <p className="text-sm text-gray-600 mt-2" role="status">
+                    {homeworkUploadStage}
+                    {homeworkUploadProgress > 0 && homeworkUploadProgress < 100
+                      ? ` ${homeworkUploadProgress}%`
+                      : ''}
+                  </p>
                 )}
               </div>
 
               <div className="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-700">
-                After upload, you will be taken to a new page to paste the HiDrive share link.
+                Your file is stored privately in R2 and will publish automatically when the upload finishes.
               </div>
 
             </div>
@@ -2181,13 +2930,36 @@ function Admin() {
               className="mt-6 w-full bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Save className="h-4 w-4" />
-              {loading ? 'Adding...' : 'Add Homework'}
+              {loading
+                ? homeworkUploadStage.startsWith('Preparing')
+                  ? 'Preparing upload…'
+                  : 'Uploading to R2…'
+                : 'Add Homework'}
             </button>
           </form>
         )}
 
+        {canManageClassMaterials && activeTab === 'view-resources' && (
+          <section className="rounded-lg border border-gray-200 bg-white p-6">
+            <h2 className="mb-4 text-xl font-semibold text-gray-900">Class resources</h2>
+            {teacherResourcesLoading ? <p role="status">Loading resources...</p> : teacherResources.length === 0
+              ? <p className="text-gray-600">No resources uploaded for this class yet.</p>
+              : <ul className="space-y-3">{teacherResources.map((resource) => (
+                <li key={resource.id} className="rounded-lg border border-gray-200 p-4">
+                  <h3 className="font-medium text-gray-900">{resource.title}</h3>
+                  {resource.description && <p className="mt-1 text-sm text-gray-600">{resource.description}</p>}
+                  <button type="button" onClick={() => openTeacherResource(resource)} className="mt-2 inline-flex items-center gap-2 text-sm text-indigo-700 hover:underline">
+                    <Download className="h-4 w-4" />Open resource
+                  </button>
+                  {canDelete(resource) && <button type="button" onClick={() => deleteResource(resource)}
+                    className="ml-4 mt-2 text-sm font-medium text-red-700 hover:underline">Delete</button>}
+                </li>
+              ))}</ul>}
+          </section>
+        )}
+
         {/* Resource Form */}
-        {activeTab === 'resource' && (
+        {activeTab === 'resource' && teacherCanUpload('resource') && (
           <form onSubmit={handleSubmitResource} className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Add Revision Resource</h2>
             <p className="text-sm text-gray-600 mb-6">
@@ -2209,6 +2981,28 @@ function Admin() {
                 />
               </div>
 
+              {getAqaResourceTopics(selectedSubjectData, examBoard).length > 0 && (
+                <div>
+                  <label htmlFor="resource-topic" className="mb-2 block text-sm font-medium text-gray-700">AQA topic</label>
+                  <select id="resource-topic" value={resourceTopic} onChange={(e) => setResourceTopic(e.target.value)} className="w-full rounded-md border border-gray-300 px-3 py-2">
+                    <option value="">Detect from title / General resources</option>
+                    {getAqaResourceTopics(selectedSubjectData, examBoard).map((topic) => (
+                      <option key={topic.number} value={topic.number}>Topic {topic.number}: {topic.name}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500">Choose the topic this resource belongs to.</p>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="resource-type" className="mb-2 block text-sm font-medium text-gray-700">Resource type</label>
+                <select id="resource-type" value={resourceType} onChange={(e) => setResourceType(e.target.value)} className="w-full rounded-md border border-gray-300 px-3 py-2">
+                  <option value="">Detect from title (defaults to Notes)</option>
+                  {RESOURCE_TYPES.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+                </select>
+                <p className="mt-1 text-xs text-gray-500">Students will find this resource in the matching section inside its topic.</p>
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Description
@@ -2222,6 +3016,29 @@ function Admin() {
                 />
               </div>
 
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Exam Board *</label>
+                  <select value={examBoard} onChange={(e) => setExamBoard(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                    {!lockedExamBoard && <option value="">Select Exam Board</option>}
+                    {examBoardOptions.map((board) => (
+                      <option key={board} value={board}>{board}</option>
+                    ))}
+                  </select>
+                  {lockedExamBoard && (
+                    <p className="mt-1 text-xs text-gray-500">{lockedExamBoard} is the only exam board for this subject.</p>
+                  )}
+                </div>
+                {!isEnglishSubject() && <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Tier *</label>
+                  <select value={tier} disabled={isTeacher} onChange={(e) => setTier(e.target.value)} required className="w-full px-3 py-2 border border-gray-300 rounded-md">
+                    <option value="">Select Tier</option>
+                    <option value="Foundation">Foundation</option>
+                    <option value="Higher">Higher</option>
+                  </select>
+                </div>}
+              </div>
+
               {isAdmin && (
                 <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
                   <div>
@@ -2233,43 +3050,79 @@ function Admin() {
                       onChange={(e) => {
                         setResourceAudience(e.target.value)
                         if (e.target.value === 'subject') {
-                          setSelectedResourceStudentId('')
+                          setSelectedResourceStudentIds([])
                         }
                       }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
                     >
                       <option value="subject">All students enrolled in this subject</option>
-                      <option value="student">One specific student only</option>
+                      <option value="students">Selected students only</option>
                     </select>
                   </div>
 
-                  {resourceAudience === 'student' && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Student *
-                      </label>
-                      <select
-                        value={selectedResourceStudentId}
-                        onChange={(e) => setSelectedResourceStudentId(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 bg-white"
-                        required
-                        disabled={subjectStudentsLoading}
-                      >
-                        <option value="">
-                          {subjectStudentsLoading ? 'Loading students...' : 'Select student'}
-                        </option>
-                        {enrolledStudents.map((student) => (
-                          <option key={student.id} value={student.id}>
-                            {getStudentDisplayName(student)}{student.email ? ` (${student.email})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                      {!subjectStudentsLoading && enrolledStudents.length === 0 && (
-                        <p className="mt-2 text-sm text-red-600">
-                          No students are enrolled in subject ID <code>{selectedSubject}</code> yet.
-                        </p>
-                      )}
-                    </div>
+                  {resourceAudience === 'students' && (
+                    <fieldset>
+                      <legend className="block text-sm font-medium text-gray-700 mb-2">
+                        Students *
+                      </legend>
+                      <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+                        <span className="text-xs font-medium text-gray-600">
+                          {selectedResourceStudents.length} selected
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-600 mb-3">
+                        Choose one or more students enrolled in this subject.
+                      </p>
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedResourceStudentIds(enrolledStudents.map((student) => student.id))}
+                          disabled={subjectStudentsLoading || !recipientRosterReady || enrolledStudents.length === 0 || allResourceStudentsSelected}
+                          className="px-3 py-1.5 text-sm font-medium text-purple-700 border border-purple-200 rounded-md hover:bg-purple-50 disabled:opacity-50"
+                        >
+                          Select all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedResourceStudentIds([])}
+                          disabled={selectedResourceStudentIds.length === 0}
+                          className="px-3 py-1.5 text-sm font-medium text-gray-700 border border-gray-300 rounded-md hover:bg-white disabled:opacity-50"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <div className="max-h-64 space-y-2 overflow-y-auto rounded-md border border-gray-300 bg-white p-3">
+                        {subjectStudentsLoading ? (
+                          <p className="text-sm text-gray-600">Loading students...</p>
+                        ) : !recipientRosterReady ? (
+                          <p className="text-sm text-blue-700">
+                            Select the exam board and tier to show only students on that course route.
+                          </p>
+                        ) : enrolledStudents.length === 0 ? (
+                          <p className="text-sm text-red-600">
+                            No students are enrolled in subject ID <code>{selectedSubject}</code> yet.
+                          </p>
+                        ) : (
+                          enrolledStudents.map((student) => (
+                            <label
+                              key={student.id}
+                              className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-purple-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedResourceStudentIds.includes(student.id)}
+                                onChange={() => toggleResourceStudent(student.id)}
+                                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500"
+                              />
+                              <span className="text-sm text-gray-800">
+                                {getStudentDisplayName(student)}
+                                {student.email ? ` (${student.email})` : ''}
+                              </span>
+                            </label>
+                          ))
+                        )}
+                      </div>
+                    </fieldset>
                   )}
                 </div>
               )}
@@ -2295,7 +3148,7 @@ function Admin() {
               </div>
 
               <div className="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-700">
-                After upload, you will be taken to a new page to paste the HiDrive share link.
+                Your file is stored privately in R2; save it on the next page to publish it.
               </div>
             </div>
 
@@ -2311,34 +3164,63 @@ function Admin() {
         )}
 
         {/* View Submissions */}
-        {activeTab === 'view-submissions' && (
+        {activeTab === 'view-submissions' && isAdmin && (
           <div className="space-y-6">
-            {/* Header with Stats & Filters */}
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+              <div className="mb-4 rounded-xl border border-purple-200 bg-purple-50 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-purple-700">Selected subject</p>
+                <p className="mt-1 text-lg font-bold text-purple-950">
+                  {selectedSubjectData ? getCanonicalSubjectName(selectedSubjectData) : 'Choose a subject above'}
+                </p>
+                <p className="text-sm text-purple-800">
+                  {enrolledStudents.length} enrolled student{enrolledStudents.length === 1 ? '' : 's'} in this subject
+                </p>
+              </div>
               <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
                 <div>
-                  <h2 className="text-xl font-semibold text-gray-900">Student Submissions</h2>
+                  <h2 className="text-xl font-semibold text-gray-900">Homework submissions</h2>
                   <p className="text-sm text-gray-600 mt-1">
-                    Homework folders containing student submissions. Track and mark work.
+                    For this subject only: see who has done each homework, and mark a student as done or not done.
                   </p>
                 </div>
               </div>
 
-              {/* Stats Cards */}
-              <div className="grid grid-cols-3 gap-4 mb-6">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <button 
-                  onClick={() => setSubmissionFilter('all')}
+                  onClick={() => { setSubmissionFilter('all'); setRosterFilter('all') }}
                   className={`rounded-lg p-4 text-center transition ${
-                    submissionFilter === 'all' 
+                    submissionFilter === 'all' && rosterFilter === 'all'
                       ? 'bg-blue-100 border-2 border-blue-400' 
                       : 'bg-blue-50 border border-blue-200 hover:bg-blue-100'
                   }`}
                 >
-                  <p className="text-2xl font-bold text-blue-600">{submissions.length}</p>
-                  <p className="text-sm text-gray-600">All Submissions</p>
+                  <p className="text-2xl font-bold text-blue-600">{visibleGroupedHomeworks.length}</p>
+                  <p className="text-sm text-gray-600">Homework in this subject</p>
                 </button>
                 <button 
-                  onClick={() => setSubmissionFilter('pending')}
+                  onClick={() => { setRosterFilter('submitted'); setSubmissionFilter('all') }}
+                  className={`rounded-lg p-4 text-center transition ${
+                    rosterFilter === 'submitted'
+                      ? 'bg-emerald-100 border-2 border-emerald-400' 
+                      : 'bg-emerald-50 border border-emerald-200 hover:bg-emerald-100'
+                  }`}
+                >
+                  <p className="text-2xl font-bold text-emerald-700">{visibleSubmissions.length}</p>
+                  <p className="text-sm text-gray-600">Submitted</p>
+                </button>
+                <button 
+                  onClick={() => { setRosterFilter('missing'); setSubmissionFilter('all') }}
+                  className={`rounded-lg p-4 text-center transition ${
+                    rosterFilter === 'missing'
+                      ? 'bg-rose-100 border-2 border-rose-400' 
+                      : 'bg-rose-50 border border-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  <p className="text-2xl font-bold text-rose-700">Missing</p>
+                  <p className="text-sm text-gray-600">Not submitted</p>
+                </button>
+                <button 
+                  onClick={() => { setSubmissionFilter('pending'); setRosterFilter('submitted') }}
                   className={`rounded-lg p-4 text-center transition ${
                     submissionFilter === 'pending' 
                       ? 'bg-yellow-100 border-2 border-yellow-400' 
@@ -2346,36 +3228,10 @@ function Admin() {
                   }`}
                 >
                   <p className="text-2xl font-bold text-yellow-600">
-                    {submissions.filter(s => !s.marked).length}
+                    {visibleSubmissions.filter(s => !s.marked).length}
                   </p>
-                  <p className="text-sm text-gray-600">Pending Review</p>
+                  <p className="text-sm text-gray-600">Pending review</p>
                 </button>
-                <button 
-                  onClick={() => setSubmissionFilter('marked')}
-                  className={`rounded-lg p-4 text-center transition ${
-                    submissionFilter === 'marked' 
-                      ? 'bg-green-100 border-2 border-green-400' 
-                      : 'bg-green-50 border border-green-200 hover:bg-green-100'
-                  }`}
-                >
-                  <p className="text-2xl font-bold text-green-600">
-                    {submissions.filter(s => s.marked).length}
-                  </p>
-                  <p className="text-sm text-gray-600">Marked</p>
-                </button>
-              </div>
-
-              {/* Filter indicator */}
-              <div className="flex items-center gap-2 text-sm text-gray-600">
-                <span className="font-medium">Showing:</span>
-                <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                  submissionFilter === 'all' ? 'bg-blue-100 text-blue-700' :
-                  submissionFilter === 'pending' ? 'bg-yellow-100 text-yellow-700' :
-                  'bg-green-100 text-green-700'
-                }`}>
-                  {submissionFilter === 'all' ? 'All Submissions' :
-                   submissionFilter === 'pending' ? 'Pending Review' : 'Marked'}
-                </span>
               </div>
             </div>
 
@@ -2395,14 +3251,13 @@ function Admin() {
                 }
 
                 // Helper to get submission for a student and homework
-                const getSubmission = (studentId, homeworkId) => {
-                  return submissions.find(s => s.studentId === studentId && s.homeworkId === homeworkId)
+                const getSubmission = (studentId, homeworkIds) => {
+                  return visibleSubmissions.find((s) => s.studentId === studentId && homeworkIds.has(String(s.homeworkId)))
                 }
 
-                // Helper to get student status
-                const getStudentStatus = (student, homework) => {
-                  const submission = getSubmission(student.id, homework.id)
-                  const overdue = isHomeworkOverdue(homework.dueDate)
+                const getStudentStatus = (student, homeworkIds, dueDate) => {
+                  const submission = getSubmission(student.id, homeworkIds)
+                  const overdue = isHomeworkOverdue(dueDate)
                   
                   if (!submission) {
                     return { 
@@ -2430,8 +3285,7 @@ function Admin() {
                   }
                 }
 
-                // If no homeworks at all
-                if (homeworks.length === 0) {
+                if (visibleGroupedHomeworks.length === 0) {
                   return (
                     <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
                       <Folder className="h-12 w-12 text-gray-400 mx-auto mb-4" />
@@ -2440,30 +3294,172 @@ function Admin() {
                   )
                 }
 
-                return homeworks.map((homework) => {
-                  const hwId = `${getHomeworkCollection(homework)}-${homework.id}`
-                  const isExpanded = expandedHomework[hwId] === true
-                  const overdue = isHomeworkOverdue(homework.dueDate)
-                  const homeworkStudents = getHomeworkTargetStudents(homework, enrolledStudents)
-                    .filter((student) => !isHomeworkHiddenForStudent(homework, student))
+                return visibleGroupedHomeworks.map((group) => {
+                  const homeworkIds = new Set(group.items.map((item) => String(item.id)))
+                  const hwId = group.key
+                  const isExpanded = expandedHomework[hwId] !== false
+                  const overdue = isHomeworkOverdue(group.dueDate)
+                  const homeworkStudents = getGroupedHomeworkStudents(group, enrolledStudents)
                   
-                  // Count stats
                   let submittedCount = 0
                   let markedCount = 0
                   let overdueCount = 0
                   
                   homeworkStudents.forEach(student => {
-                    const status = getStudentStatus(student, homework)
+                    const status = getStudentStatus(student, homeworkIds, group.dueDate)
                     if (status.status === 'marked') markedCount++
                     else if (status.status === 'submitted') submittedCount++
                     else if (status.status === 'overdue') overdueCount++
                   })
                   
                   const notSubmittedCount = homeworkStudents.length - submittedCount - markedCount
+                  const studentsWithStatus = homeworkStudents.map((student) => ({
+                    student,
+                    ...getStudentStatus(student, homeworkIds, group.dueDate)
+                  }))
+                  const submittedStudents = studentsWithStatus.filter((item) => {
+                    if (item.status !== 'submitted' && item.status !== 'marked') return false
+                    if (submissionFilter === 'pending') return item.status === 'submitted'
+                    if (submissionFilter === 'marked') return item.status === 'marked'
+                    return true
+                  })
+                  const missingStudents = studentsWithStatus.filter((item) => (
+                    item.status === 'not-submitted' || item.status === 'overdue'
+                  ))
+                  const showSubmittedColumn = rosterFilter !== 'missing'
+                  const showMissingColumn = rosterFilter !== 'submitted'
+
+                  const renderStudentRow = (item) => {
+                    const { student, submission } = item
+                    const hasFile = Boolean(String(submission?.googleDocsUrl || '').trim())
+                    const doneKey = `done:${hwId}:${student.id}`
+                    const undoneKey = submission ? `undone:${submission.id}` : ''
+                    const isTogglingDone = togglingHomeworkCompletionKey === doneKey
+                    const isTogglingNotDone = togglingHomeworkCompletionKey === undoneKey
+                    const statusColors = {
+                      'marked': 'bg-green-50',
+                      'submitted': 'bg-yellow-50',
+                      'overdue': 'bg-red-50',
+                      'not-submitted': 'bg-gray-50'
+                    }
+                    const badgeColors = {
+                      'marked': 'bg-green-100 text-green-700',
+                      'submitted': 'bg-yellow-100 text-yellow-700',
+                      'overdue': 'bg-red-100 text-red-700',
+                      'not-submitted': 'bg-gray-100 text-gray-600'
+                    }
+
+                    return (
+                      <div
+                        key={student.id}
+                        className={`p-4 flex items-start justify-between gap-4 ${statusColors[item.status]}`}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <p className="text-sm font-medium text-gray-900">{student.displayName}</p>
+                            <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${badgeColors[item.status]}`}>
+                              {item.status === 'marked' && <CheckCircle className="h-3 w-3 mr-1" />}
+                              {item.label}
+                            </span>
+                          </div>
+                          {submission && (
+                            <div className="space-y-1 text-sm text-gray-600">
+                              <p>
+                                <span className="font-medium text-gray-700">
+                                  {submission.completedByAdmin && !hasFile ? 'Marked done:' : 'Submitted:'}
+                                </span>{' '}
+                                {submission.submittedAt?.toDate
+                                  ? submission.submittedAt.toDate().toLocaleString('en-GB')
+                                  : 'Pending'}
+                              </p>
+                              {submission.markedAt && (
+                                <p className="text-green-600">
+                                  <span className="font-medium">Marked:</span>{' '}
+                                  {submission.markedAt?.toDate
+                                    ? submission.markedAt.toDate().toLocaleString('en-GB')
+                                    : 'Yes'}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
+                          {submission ? (
+                            <>
+                              {hasFile && (
+                                <a
+                                  href={submission.googleDocsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition text-sm font-medium whitespace-nowrap"
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                  Open Doc
+                                </a>
+                              )}
+                              {!submission.marked && (
+                                <button
+                                  onClick={() => handleMarkSubmission(submission.id)}
+                                  disabled={markingSubmissionId === submission.id}
+                                  className="inline-flex items-center gap-2 bg-green-600 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition text-sm font-medium whitespace-nowrap disabled:opacity-50"
+                                >
+                                  {markingSubmissionId === submission.id ? (
+                                    <>
+                                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                                      Marking...
+                                    </>
+                                  ) : (
+                                    <>
+                                      <CheckCircle className="h-4 w-4" />
+                                      Mark Done
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleMarkStudentHomeworkNotDone(student, submission)}
+                                disabled={isTogglingNotDone}
+                                className="inline-flex items-center gap-2 bg-white text-rose-700 border border-rose-200 px-3 py-2 rounded-lg hover:bg-rose-50 transition text-sm font-medium whitespace-nowrap disabled:opacity-50"
+                              >
+                                {isTogglingNotDone ? (
+                                  <>
+                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-rose-700"></div>
+                                    Updating...
+                                  </>
+                                ) : (
+                                  <>
+                                    <XCircle className="h-4 w-4" />
+                                    Mark as not done
+                                  </>
+                                )}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => handleMarkStudentHomeworkDone(student, group)}
+                              disabled={isTogglingDone}
+                              className="inline-flex items-center gap-2 bg-emerald-600 text-white px-3 py-2 rounded-lg hover:bg-emerald-700 transition text-sm font-medium whitespace-nowrap disabled:opacity-50"
+                            >
+                              {isTogglingDone ? (
+                                <>
+                                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                                  Updating...
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle className="h-4 w-4" />
+                                  Mark as done
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  }
 
                   return (
                     <div key={hwId} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-                      {/* Dropdown Header - Click to expand/collapse */}
                       <button
                         onClick={() => setExpandedHomework(prev => ({ ...prev, [hwId]: !isExpanded }))}
                         className={`w-full p-4 transition flex items-center justify-between ${
@@ -2478,21 +3474,23 @@ function Admin() {
                           </div>
                           <div className="text-left flex-1 min-w-0">
                             <h3 className={`font-semibold truncate ${isExpanded ? 'text-blue-900' : 'text-gray-900'}`}>
-                              {homework.title || 'Untitled Homework'}
+                              {group.title}
                             </h3>
                             <p className="text-sm text-gray-500">
-                              Due: {homework.dueDate ? new Date(homework.dueDate.toDate ? homework.dueDate.toDate() : homework.dueDate).toLocaleDateString('en-GB') : 'No due date'}
+                              {selectedSubjectData ? getCanonicalSubjectName(selectedSubjectData) : 'This subject'} · Due: {group.dueDate ? new Date(group.dueDate.toDate ? group.dueDate.toDate() : group.dueDate).toLocaleDateString('en-GB') : 'No due date'}
                               {overdue && ' • Overdue'}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 ml-3">
-                          {/* Status badges */}
+                        <div className="flex items-center gap-2 ml-3 flex-wrap justify-end">
                           <span className="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-gray-100 text-gray-700">
                             {homeworkStudents.length} students
                           </span>
+                          <span className="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-emerald-100 text-emerald-800">
+                            {submittedCount + markedCount} submitted
+                          </span>
                           {notSubmittedCount > 0 && (
-                            <span className="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-gray-100 text-gray-600">
+                            <span className="inline-flex items-center rounded-full px-2 py-1 text-xs font-medium bg-rose-100 text-rose-700">
                               {notSubmittedCount} not submitted
                             </span>
                           )}
@@ -2521,131 +3519,51 @@ function Admin() {
                         </div>
                       </button>
 
-                      {/* Dropdown Content - All Enrolled Students */}
                       <div 
                         className={`transition-all duration-300 ease-in-out overflow-hidden ${
-                          isExpanded ? 'max-h-[3000px] opacity-100' : 'max-h-0 opacity-0'
+                          isExpanded ? 'max-h-[4000px] opacity-100' : 'max-h-0 opacity-0'
                         }`}
                       >
-                        <div className="divide-y divide-gray-200">
-                          {homeworkStudents.length === 0 ? (
-                            <div className="p-4 text-center text-gray-500">
-                              No students currently have access to this homework.
-                            </div>
-                          ) : (
-                            homeworkStudents.map((student) => {
-                              const status = getStudentStatus(student, homework)
-                              const submission = status.submission
-                              
-                              const statusColors = {
-                                'marked': 'bg-green-50',
-                                'submitted': 'bg-yellow-50',
-                                'overdue': 'bg-red-50',
-                                'not-submitted': 'bg-gray-50'
-                              }
-                              
-                              const badgeColors = {
-                                'marked': 'bg-green-100 text-green-700',
-                                'submitted': 'bg-yellow-100 text-yellow-700',
-                                'overdue': 'bg-red-100 text-red-700',
-                                'not-submitted': 'bg-gray-100 text-gray-600'
-                              }
-
-                              return (
-                                <div
-                                  key={student.id}
-                                  className={`p-4 flex items-start justify-between gap-4 ${statusColors[status.status]}`}
-                                >
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <p className="text-sm text-gray-900">
-                                        <span className="font-medium">Student Name:</span>{' '}
-                                        {student.displayName}
-                                      </p>
-                                      <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${badgeColors[status.status]}`}>
-                                        {status.status === 'marked' && <CheckCircle className="h-3 w-3 mr-1" />}
-                                        {status.label}
-                                      </span>
-                                    </div>
-                                    
-                                    {submission && (
-                                      <div className="space-y-1 text-sm text-gray-600">
-                                        <p>
-                                          <span className="font-medium text-gray-700">Submitted:</span>{' '}
-                                          {submission.submittedAt?.toDate
-                                            ? submission.submittedAt.toDate().toLocaleString('en-GB')
-                                            : 'Pending'}
-                                        </p>
-                                        {submission.markedAt && (
-                                          <p className="text-green-600">
-                                            <span className="font-medium">Marked:</span>{' '}
-                                            {submission.markedAt?.toDate
-                                              ? submission.markedAt.toDate().toLocaleString('en-GB')
-                                              : 'Yes'}
-                                          </p>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  <div className="flex items-center gap-2">
-                                    {submission ? (
-                                      <>
-                                        <a
-                                          href={submission.googleDocsUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-2 rounded-lg hover:bg-blue-700 transition text-sm font-medium whitespace-nowrap"
-                                        >
-                                          <ExternalLink className="h-4 w-4" />
-                                          Open Doc
-                                        </a>
-                                        {!submission.marked && (
-                                          <button
-                                            onClick={() => handleMarkSubmission(submission.id)}
-                                            disabled={markingSubmissionId === submission.id}
-                                            className="inline-flex items-center gap-2 bg-green-600 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition text-sm font-medium whitespace-nowrap disabled:opacity-50"
-                                          >
-                                            {markingSubmissionId === submission.id ? (
-                                              <>
-                                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                                                Marking...
-                                              </>
-                                            ) : (
-                                              <>
-                                                <CheckCircle className="h-4 w-4" />
-                                                Mark Done
-                                              </>
-                                            )}
-                                          </button>
-                                        )}
-                                        <button
-                                          onClick={() => handleDeleteSubmission(submission.id)}
-                                          disabled={deletingSubmissionId === submission.id}
-                                          className="inline-flex items-center gap-2 bg-red-600 text-white px-3 py-2 rounded-lg hover:bg-red-700 transition text-sm font-medium whitespace-nowrap disabled:opacity-50"
-                                        >
-                                          {deletingSubmissionId === submission.id ? (
-                                            <>
-                                              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                                              Deleting...
-                                            </>
-                                          ) : (
-                                            <>
-                                              <Trash2 className="h-4 w-4" />
-                                              Delete
-                                            </>
-                                          )}
-                                        </button>
-                                      </>
-                                    ) : (
-                                      <span className="text-sm text-gray-400 italic">No submission</span>
-                                    )}
-                                  </div>
+                        {homeworkStudents.length === 0 ? (
+                          <div className="p-4 text-center text-gray-500">
+                            No students currently have access to this homework.
+                          </div>
+                        ) : (
+                          <div className={`grid gap-0 ${showSubmittedColumn && showMissingColumn ? 'lg:grid-cols-2' : 'grid-cols-1'}`}>
+                            {showSubmittedColumn && (
+                              <div className="border-t border-gray-200 lg:border-r">
+                                <div className="bg-emerald-50 px-4 py-2 border-b border-emerald-100">
+                                  <p className="text-sm font-semibold text-emerald-900">
+                                    Submitted ({submittedStudents.length})
+                                  </p>
                                 </div>
-                              )
-                            })
-                          )}
-                        </div>
+                                <div className="divide-y divide-gray-200">
+                                  {submittedStudents.length === 0 ? (
+                                    <p className="p-4 text-sm text-gray-500">Nobody in this subject has submitted this homework yet.</p>
+                                  ) : (
+                                    submittedStudents.map(renderStudentRow)
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                            {showMissingColumn && (
+                              <div className="border-t border-gray-200">
+                                <div className="bg-rose-50 px-4 py-2 border-b border-rose-100">
+                                  <p className="text-sm font-semibold text-rose-900">
+                                    Not submitted ({missingStudents.length})
+                                  </p>
+                                </div>
+                                <div className="divide-y divide-gray-200">
+                                  {missingStudents.length === 0 ? (
+                                    <p className="p-4 text-sm text-gray-500">Everyone in this subject has submitted.</p>
+                                  ) : (
+                                    missingStudents.map(renderStudentRow)
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )
@@ -2654,6 +3572,207 @@ function Admin() {
             )}
           </div>
         )}
+
+        {activeTab === 'class-groups' && isAdmin && (() => {
+          const queryText = classGroupSearch.trim().toLowerCase()
+          const matchingStudents = queryText
+            ? studentClassLists.filter((student) => (
+              student.name.toLowerCase().includes(queryText)
+              || student.email.toLowerCase().includes(queryText)
+            ))
+            : []
+          const visibleGroups = classGroups.filter((group) => {
+            if (classGroupTierFilter === 'foundation' && group.tier !== 'Foundation') return false
+            if (classGroupTierFilter === 'higher' && group.tier !== 'Higher') return false
+            if (classGroupTierFilter === 'english' && group.tier) return false
+            if (!queryText) return true
+            if (group.subjectName.toLowerCase().includes(queryText)) return true
+            return group.students.some((student) => (
+              student.name.toLowerCase().includes(queryText)
+              || student.email.toLowerCase().includes(queryText)
+            ))
+          })
+
+          return (
+            <div className="space-y-6">
+              <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold text-gray-900">Class groups</h2>
+                    <p className="text-sm text-gray-600 mt-1">
+                      Every group student, their subject, Higher/Foundation, and the Zoom link for that class. This is stored in Firestore for recall.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadClassDirectory(true)}
+                    disabled={classGroupsLoading || classGroupsSaving}
+                    className="inline-flex items-center justify-center rounded-lg bg-indigo-700 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-800 disabled:opacity-50"
+                  >
+                    {classGroupsSaving ? 'Saving…' : classGroupsLoading ? 'Loading…' : 'Refresh and save'}
+                  </button>
+                </div>
+
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <label className="relative sm:col-span-2">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="search"
+                      value={classGroupSearch}
+                      onChange={(e) => setClassGroupSearch(e.target.value)}
+                      placeholder="Search student, email, or subject"
+                      className="w-full rounded-md border border-gray-300 py-2 pl-9 pr-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </label>
+                  <select
+                    value={classGroupTierFilter}
+                    onChange={(e) => setClassGroupTierFilter(e.target.value)}
+                    className="rounded-md border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="all">All classes</option>
+                    <option value="foundation">Foundation only</option>
+                    <option value="higher">Higher only</option>
+                    <option value="english">English (no tier)</option>
+                  </select>
+                </div>
+              </div>
+
+              {classGroupsLoading && classGroups.length === 0 ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600 mx-auto"></div>
+                  <p className="text-gray-600 mt-2">Loading class groups...</p>
+                </div>
+              ) : (
+                <>
+                  {matchingStudents.length > 0 && (
+                    <div className="space-y-4">
+                      {matchingStudents.map((student) => (
+                        <div key={student.id} className="bg-indigo-50 border border-indigo-200 rounded-lg p-5">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Student lookup</p>
+                          <h3 className="mt-1 text-lg font-semibold text-indigo-950">{student.name}</h3>
+                          <p className="text-sm text-indigo-800">{student.email}</p>
+                          <div className="mt-3 overflow-x-auto">
+                            <table className="min-w-full text-sm">
+                              <thead>
+                                <tr className="text-left text-indigo-800">
+                                  <th className="py-2 pr-4">Subject</th>
+                                  <th className="py-2 pr-4">Tier</th>
+                                  <th className="py-2 pr-4">Student exam board</th>
+                                  <th className="py-2">Zoom</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {student.classes.map((item) => (
+                                  <tr key={`${student.id}-${item.groupId}`} className="border-t border-indigo-100">
+                                    <td className="py-2 pr-4 font-medium text-gray-900">{item.subjectName}</td>
+                                    <td className="py-2 pr-4">{item.tier || 'All'}</td>
+                                    <td className="py-2 pr-4">{item.examBoard || '—'}</td>
+                                    <td className="py-2">
+                                      {item.zoomLink ? (
+                                        <a href={item.zoomLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-indigo-700 hover:underline">
+                                          <ExternalLink className="h-3.5 w-3.5" />
+                                          Open Zoom
+                                        </a>
+                                      ) : 'No Zoom link'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {visibleGroups.length === 0 ? (
+                    <div className="bg-white rounded-lg border border-gray-200 p-8 text-center text-gray-600">
+                      No class groups match this search.
+                    </div>
+                  ) : visibleGroups.map((group) => {
+                    const isExpanded = expandedClassGroups[group.id] !== false
+                    return (
+                      <div key={group.id} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedClassGroups((prev) => ({ ...prev, [group.id]: !isExpanded }))}
+                          className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-gray-50"
+                        >
+                          <div>
+                            <h3 className="font-semibold text-gray-900">
+                              {group.subjectName}
+                              {group.tier ? ` · ${group.tier}` : ''}
+                            </h3>
+                            <p className="text-sm text-gray-500">
+                              {group.examBoard || 'Exam board not set'} · {group.studentCount} student{group.studentCount === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {group.tier && (
+                              <span className={`rounded-full px-2 py-1 text-xs font-medium ${
+                                group.tier === 'Foundation' ? 'bg-amber-100 text-amber-800' :
+                                group.tier === 'Higher' ? 'bg-blue-100 text-blue-800' :
+                                'bg-gray-100 text-gray-700'
+                              }`}>
+                                {group.tier}
+                              </span>
+                            )}
+                            {isExpanded ? <ChevronUp className="h-5 w-5 text-gray-500" /> : <ChevronDown className="h-5 w-5 text-gray-500" />}
+                          </div>
+                        </button>
+                        {isExpanded && (
+                          <div className="border-t border-gray-200 p-4 space-y-4">
+                            <div className="rounded-lg bg-slate-50 border border-slate-200 px-4 py-3">
+                              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Zoom link</p>
+                              {group.zoomLink ? (
+                                <div className="mt-1 flex flex-wrap items-center gap-3">
+                                  <a href={group.zoomLink} target="_blank" rel="noopener noreferrer" className="break-all text-sm font-medium text-indigo-700 hover:underline">
+                                    {group.zoomLink}
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigator.clipboard.writeText(group.zoomLink)}
+                                    className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                                  >
+                                    Copy
+                                  </button>
+                                </div>
+                              ) : (
+                                <p className="mt-1 text-sm text-rose-700">No Zoom link stored for this class yet.</p>
+                              )}
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="min-w-full text-sm">
+                                <thead>
+                                  <tr className="text-left text-gray-500">
+                                    <th className="py-2 pr-4">Student</th>
+                                    <th className="py-2 pr-4">Email</th>
+                                    <th className="py-2">Student exam board</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {group.students.map((student) => (
+                                    <tr key={student.id} className="border-t border-gray-100">
+                                      <td className="py-2 pr-4 font-medium text-gray-900">{student.name}</td>
+                                      <td className="py-2 pr-4 text-gray-600">{student.email || '—'}</td>
+                                      <td className="py-2 text-gray-600">{student.examBoard || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </>
+              )}
+            </div>
+          )
+        })()}
+          </div>
+        </div>
       </div>
     </div>
   )

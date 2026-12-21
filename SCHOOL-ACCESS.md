@@ -1,0 +1,10 @@
+# Class and material access plan
+
+Firebase Auth UIDs identify students and teachers. Students currently store enrolment in subjects and subjectSettings. Teachers use subjects, classBoards and classTiers. Subjects store classTimes by board and tier. The directory snapshots in classGroups and studentClassLists are derived and their old IDs merge boards. Material documents live in recordings, homeworks, resources and their student-specific collections. Files use private R2 keys.
+
+1. Extend the existing timetable key with an optional year and group. Use the same identity in student settings, teacher assignments, directory views, filters and content. Keep legacy ungrouped routes as mixed-year classes. Assign named groups explicitly, never guess from a student's age.
+2. Authorize material lists and downloads against current membership on the server. Close direct student and tutor Firestore reads. Require explicit recording approval and keep historical files intact.
+3. Show personal academic details on the dashboard. Add class selection, filtering and recording review to the existing panels.
+4. Run local tests and a build. Before release, test with a staging copy including mixed-year classes, a transfer, different boards, personal files and old recordings. Check R2 CORS for the If-None-Match upload header. Review unapproved recordings individually.
+
+No bulk migration is needed. Deploy functions before the updated app and coordinate the restrictive rules with the client switch. Existing sessions must reload. Keep a backup before using the existing directory refresh, which rebuilds derived documents. Repeating the refresh uses deterministic IDs. Old recordings without a status remain private until approved. Moving to a named group does not transfer materials from the mixed-year class. Preserve new fields on rollback and keep the restrictive reads in place. If necessary pause uploads and revert the client and functions together to a compatible version in staging before resuming service.

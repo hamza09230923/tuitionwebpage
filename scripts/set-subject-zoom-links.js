@@ -5,16 +5,21 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { initializeApp, deleteApp } from 'firebase/app'
 import { getAuth, signInWithEmailAndPassword } from 'firebase/auth'
-import { doc, getDoc, getFirestore, serverTimestamp, writeBatch } from 'firebase/firestore'
+import { doc, getDocFromServer, getFirestore, serverTimestamp, writeBatch } from 'firebase/firestore'
+import { FOUNDATION_TIER_ZOOM_LINKS } from '../src/utils/classGroups.js'
 
 const SUBJECT_ZOOM_LINKS = {
-  biology_001: 'https://us06web.zoom.us/j/89121648473',
+  biology_001: 'https://us06web.zoom.us/j/85353031553',
   english_lang_001: 'https://us06web.zoom.us/j/89020463558',
   english_lit_001: 'https://us06web.zoom.us/j/83496181405',
   chemistry_001: 'https://us06web.zoom.us/j/82539769232',
   maths_001: 'https://us06web.zoom.us/j/84989135376',
   physics_001: 'https://us06web.zoom.us/j/89245151127'
 }
+
+const FOUNDATION_ZOOM_LINKS = Object.fromEntries(
+  Object.entries(FOUNDATION_TIER_ZOOM_LINKS).map(([subject, link]) => [`${subject}_001`, link])
+)
 
 const loadEnvFile = () => {
   const envPath = join(process.cwd(), '.env')
@@ -53,21 +58,44 @@ const main = async () => {
       arg('--admin-password') || process.env.MYSCHOLA_ADMIN_PASSWORD || 'Admin123!'
     )
     const db = getFirestore(app)
-    const ids = Object.keys(SUBJECT_ZOOM_LINKS)
-    const snapshots = await Promise.all(ids.map((id) => getDoc(doc(db, 'subjects', id))))
+    const foundationOnly = process.argv.includes('--foundation-only')
+    const ids = Object.keys(foundationOnly ? FOUNDATION_ZOOM_LINKS : SUBJECT_ZOOM_LINKS)
+    const subjectRefs = ids.map((id) => doc(db, 'subjects', id))
+    const snapshots = await Promise.all(subjectRefs.map((ref) => getDocFromServer(ref)))
     const missing = snapshots.filter((snapshot) => !snapshot.exists()).map((snapshot) => snapshot.id)
     if (missing.length) throw new Error(`Subject document not found: ${missing.join(', ')}`)
+    const changes = snapshots.flatMap((snapshot) => {
+      const { id } = snapshot
+      const links = {
+        ...(foundationOnly ? {} : { zoomLink: SUBJECT_ZOOM_LINKS[id] }),
+        ...(FOUNDATION_ZOOM_LINKS[id] ? { foundationZoomLink: FOUNDATION_ZOOM_LINKS[id] } : {})
+      }
+      const current = snapshot.data()
+      return Object.entries(links).some(([field, link]) => current[field] !== link)
+        ? [{ ref: snapshot.ref, links }]
+        : []
+    })
+    if (!changes.length) {
+      console.log(`Zoom links already match: ${ids.join(', ')}`)
+      return
+    }
     if (!process.argv.includes('--execute')) {
-      console.log(`Dry run. Ready to update: ${ids.join(', ')}`)
+      console.log(`Dry run. Ready to update: ${changes.map(({ ref }) => ref.id).join(', ')}`)
       return
     }
     const batch = writeBatch(db)
-    ids.forEach((id) => batch.update(doc(db, 'subjects', id), {
-      zoomLink: SUBJECT_ZOOM_LINKS[id],
-      updatedAt: serverTimestamp()
-    }))
+    changes.forEach(({ ref, links }) => batch.update(ref, { ...links, updatedAt: serverTimestamp() }))
     await batch.commit()
-    console.log(`Updated Zoom links: ${ids.join(', ')}`)
+    const updated = await Promise.all(subjectRefs.map((ref) => getDocFromServer(ref)))
+    const mismatches = updated.filter((snapshot) => {
+      const data = snapshot.data()
+      return !data || data.foundationZoomLink !== FOUNDATION_ZOOM_LINKS[snapshot.id]
+        || (!foundationOnly && data.zoomLink !== SUBJECT_ZOOM_LINKS[snapshot.id])
+    })
+    if (mismatches.length) {
+      throw new Error(`Zoom link verification failed: ${mismatches.map(({ id }) => id).join(', ')}`)
+    }
+    console.log(`Verified Zoom links: ${ids.join(', ')}`)
   } finally {
     await deleteApp(app)
   }

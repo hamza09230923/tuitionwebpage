@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  Menu, X, GraduationCap, MessageCircle, ArrowRight, ArrowLeft,
+  Menu, X, MessageCircle, ArrowRight, ArrowLeft,
   BookOpen, Users, Target, Clock, CheckCircle, PlayCircle, Star,
   Monitor, BarChart3, Award
 } from 'lucide-react'
@@ -13,7 +13,8 @@ import testimonialVideo5 from '../testimonials/testimonial5.mp4'
 import parentTestimonialVideo from '../testimonials/parentTestimonial.MP4'
 import studentTestimonialVideo from '../testimonials/studentTestimonial.MP4'
 import { trackLeadConsultation, trackLeadWhatsApp } from '../utils/metaPixel'
-import { getCohortMonth, getMsUntilNextLocalMonth } from '../utils/cohortMonth'
+import SiteFooter from '../components/SiteFooter'
+import BrandMark from '../components/BrandMark'
 
 function TestimonialVideo({ src, className }) {
   const videoRef = useRef(null)
@@ -60,7 +61,6 @@ function Courses() {
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [selectedYear, setSelectedYear] = useState(9)
-  const [cohortMonth, setCohortMonth] = useState(getCohortMonth)
   const [activeTestimonialIndex, setActiveTestimonialIndex] = useState(2)
   const [carouselTransitionEnabled, setCarouselTransitionEnabled] = useState(true)
   const [visibleTestimonialCount, setVisibleTestimonialCount] = useState(() => {
@@ -122,18 +122,6 @@ function Courses() {
       subjects: ['Mathematics (Higher & Foundation)', 'English Language & Literature', 'Combined Science', 'Triple Science', 'Exam Mastery Sessions']
     }
   }
-
-  useEffect(() => {
-    let monthTimer
-
-    const updateForNewMonth = () => {
-      setCohortMonth(getCohortMonth())
-      monthTimer = window.setTimeout(updateForNewMonth, getMsUntilNextLocalMonth())
-    }
-
-    updateForNewMonth()
-    return () => window.clearTimeout(monthTimer)
-  }, [])
 
   useEffect(() => {
     const updateVisibleCount = () => {
@@ -205,27 +193,27 @@ function Courses() {
   }, [])
 
   const handleYearClick = (year) => {
-    navigate(`/package?year=${year}`)
+    navigate(`/course?year=${year}`)
   }
 
   return (
-    <div className="min-h-screen bg-white">
+    <div className="public-page courses-page min-h-screen bg-white">
       {/* Skip to main content link for screen readers */}
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-blue-600 focus:text-white focus:rounded-lg">
         Skip to main content
       </a>
 
       {/* Cohort Banner */}
-      <div className="w-full bg-[#0B3D91] text-white text-center text-sm sm:text-base md:text-lg font-bold py-3 px-4 shadow-md">
-        Join our {cohortMonth} cohort as soon as possible - spaces are running out!
+      <div className="cohort-banner">
+        Join our current GCSE tuition cohort - spaces are limited.
       </div>
 
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-white shadow-sm" role="navigation" aria-label="Main navigation">
+      <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center h-16">
+          <div className="site-nav-inner">
             <div className="flex items-center">
-              <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <BrandMark className="h-8 w-8 rounded-lg" />
               <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
             </div>
 
@@ -316,7 +304,7 @@ function Courses() {
         <section className="pt-24 pb-16 px-4 sm:px-6 lg:px-8 bg-gradient-to-br from-blue-50 to-indigo-100" aria-label="Courses hero section">
           <div className="max-w-7xl mx-auto text-center">
             <h1 className="text-5xl sm:text-6xl md:text-7xl font-extrabold text-gray-900 mb-12 tracking-tight">
-              Select your <span className="text-blue-600">year group</span>:
+              Select your <span className="font-keyword text-blue-600">year group</span>:
             </h1>
 
             {/* Year Selector - Big Buttons for Parents */}
@@ -325,7 +313,7 @@ function Courses() {
                 <button
                   key={year}
                   onClick={() => handleYearClick(year)}
-                  className="w-full sm:w-auto px-10 sm:px-12 py-5 sm:py-6 rounded-xl font-bold text-xl sm:text-2xl transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-offset-2 bg-white text-gray-800 border-4 border-gray-200 hover:border-blue-500 hover:text-blue-600 hover:shadow-xl hover:scale-105 active:scale-95 focus:ring-blue-400 cursor-pointer touch-manipulation min-h-[80px] sm:min-h-[90px] flex items-center justify-center"
+                  className="course-year-button w-full sm:w-auto px-10 sm:px-12 py-5 sm:py-6 rounded-xl font-bold text-xl sm:text-2xl transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-offset-2 bg-white text-gray-800 border-4 border-gray-200 hover:border-blue-500 hover:text-blue-600 hover:shadow-xl hover:scale-105 active:scale-95 focus:ring-blue-400 cursor-pointer touch-manipulation min-h-[80px] sm:min-h-[90px] flex items-center justify-center"
                   aria-label={`Select Year ${year}`}
                 >
                   Year {year}
@@ -334,7 +322,7 @@ function Courses() {
             </div>
 
             {/* Animated Subtitle */}
-            <p className="text-lg sm:text-xl text-blue-600 font-medium min-h-[1.75rem]">
+            <p className="font-keyword text-lg sm:text-xl text-blue-600 font-medium min-h-[1.75rem]">
               {typedText}<span className="animate-pulse">|</span>
             </p>
           </div>
@@ -345,7 +333,7 @@ function Courses() {
           <div className="max-w-7xl mx-auto">
 
             {/* What's Included */}
-            <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl p-8 sm:p-12 text-white">
+            <div className="course-included-panel bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl p-8 sm:p-12 text-white">
               <h3 className="text-2xl sm:text-3xl font-bold mb-8 text-center">
                 What's included
               </h3>
@@ -501,12 +489,13 @@ function Courses() {
       </main>
 
       {/* Footer */}
-      <footer className="bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
+      <SiteFooter />
+      <footer className="legacy-route-footer bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
         <div className="max-w-7xl mx-auto">
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>
@@ -532,7 +521,6 @@ function Courses() {
               <h4 className="font-semibold mb-4">Contact</h4>
               <ul className="space-y-2 text-gray-400" role="list">
                 <li><a href="mailto:support@myschola.uk" className="hover:text-white transition">support@myschola.uk</a></li>
-                <li><a href="tel:+447344193804" className="hover:text-white transition">+44 7344 193804</a></li>
                 <li>
                   <a
                     href="https://wa.me/447344193804"
@@ -559,7 +547,7 @@ function Courses() {
             </div>
           </div>
           <div className="border-t border-gray-800 pt-8 text-center text-gray-400">
-            <p>&copy; {new Date().getFullYear()} MySchola. All rights reserved. Tutoring for Years 9-11.</p>
+            <p>&copy; {new Date().getFullYear()} MySchola Limited. All rights reserved. Tutoring for Years 9-11.</p>
           </div>
         </div>
       </footer>
@@ -570,7 +558,7 @@ function Courses() {
         target="_blank"
         rel="noopener noreferrer"
         onClick={trackLeadWhatsApp}
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
+        className="floating-whatsapp fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
         aria-label="Contact us on WhatsApp"
       >
         <MessageCircle className="h-5 w-5 sm:h-6 sm:w-6" />

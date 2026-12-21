@@ -5,7 +5,7 @@ import BookingDetailsCard from '../components/BookingDetailsCard'
 import { getStrategyCallBooking } from '../utils/bookingStorage'
 import { trackSchedule } from '../utils/metaPixel'
 
-const SUPPORT_EMAIL = 'myscholauk@gmail.com'
+const SUPPORT_EMAIL = 'contact@myschola.uk'
 const WHATSAPP_NUMBER = '447344193804'
 const WHATSAPP_LINK = `https://wa.me/${WHATSAPP_NUMBER}`
 
@@ -139,7 +139,6 @@ function WebinarThanks() {
                           <ArrowRight className="h-4 w-4" aria-hidden="true" />
                         </a>
                         <p className="mt-3 text-sm font-semibold text-gray-700">
-                          WhatsApp: +44 7344 193804
                         </p>
                       </div>
 
@@ -149,7 +148,7 @@ function WebinarThanks() {
                           Email
                         </div>
                         <p className="mt-3 text-xl font-bold text-gray-900">
-                          myscholauk@gmail.com
+                          contact@myschola.uk
                         </p>
                         <p className="mt-2 text-sm text-gray-600">
                           If you prefer email, contact us here and we can resend your confirmation

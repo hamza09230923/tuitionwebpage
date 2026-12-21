@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { getAnalytics } from 'firebase/analytics';
 
 // Firebase configuration from environment variables
@@ -21,7 +21,12 @@ if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
   throw new Error('Firebase configuration error');
 }
 
-const app = initializeApp(firebaseConfig);
+const schoolDemo = import.meta.env.DEV && firebaseConfig.projectId === 'demo-school-local';
+const app = initializeApp(schoolDemo ? { projectId: firebaseConfig.projectId, apiKey: 'demo-key' } : firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
-export const analytics = getAnalytics(app);
+if (schoolDemo) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:19099');
+  connectFirestoreEmulator(db, '127.0.0.1', 18080);
+}
+export const analytics = schoolDemo ? null : getAnalytics(app);

@@ -1,3 +1,4 @@
+import { getClassMaterials } from '../api/functionsClient'
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, FileText, Clock, Download, ExternalLink, Send, CheckCircle, ChevronDown, ChevronUp, Folder, Video } from 'lucide-react'
@@ -5,7 +6,9 @@ import homeworkSubmissionVideo from '../testimonials/homeworksubmission.mp4'
 import { auth, db } from '../firebase'
 import { collection, query, where, getDocs, addDoc, updateDoc, serverTimestamp, doc } from 'firebase/firestore'
 import { getAuthorizedStudentSubject } from '../utils/studentAccess'
+import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { getCanonicalSubjectName } from '../utils/subjectMetadata'
+import { openR2Material } from '../utils/r2MaterialAccess'
 
 const getHiddenHomeworkIds = (studentData) => {
   const hiddenIds = Array.isArray(studentData?.hiddenHomeworkIds)
@@ -25,15 +28,41 @@ const getHiddenHomeworkTitleKeywords = (studentData) => {
     .filter(Boolean)
 }
 
+const getDateValue = (value) => {
+  if (!value) return null
+  const date = value.toDate ? value.toDate() : new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+const getCalendarDateValue = (value) => {
+  const date = getDateValue(value)
+  return date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : null
+}
+
+const getHomeworkDate = (homework) => (
+  getDateValue(homework.dueDate) ||
+  getDateValue(homework.date) ||
+  getDateValue(homework.createdAt) ||
+  getDateValue(homework.uploadedAt)
+)
+
 const isHomeworkHiddenForStudent = (homework, studentData) => {
   if (getHiddenHomeworkIds(studentData).has(String(homework.id))) {
     return true
   }
 
   const title = String(homework.title || '').toLowerCase()
-  return title
-    ? getHiddenHomeworkTitleKeywords(studentData).some((keyword) => title.includes(keyword))
-    : false
+  if (title && getHiddenHomeworkTitleKeywords(studentData).some((keyword) => title.includes(keyword))) {
+    return true
+  }
+
+  if (studentData?.hideMaterialsBeforeRegistration) {
+    const registrationDate = getCalendarDateValue(studentData.createdAt)
+    const homeworkDate = getCalendarDateValue(getHomeworkDate(homework))
+    if (registrationDate && homeworkDate && homeworkDate < registrationDate) return true
+  }
+
+  return false
 }
 
 function HomeworkSubmissionGuide() {
@@ -88,6 +117,7 @@ function Homework() {
   const [accessDenied, setAccessDenied] = useState(false)
   const [submissions, setSubmissions] = useState([])
   const [studentName, setStudentName] = useState('')
+  const [hideHomeworkGuide, setHideHomeworkGuide] = useState(false)
   const [googleDocsUrls, setGoogleDocsUrls] = useState({})
   const [submittingHomeworkId, setSubmittingHomeworkId] = useState(null)
   const [updatingHomeworkId, setUpdatingHomeworkId] = useState(null)
@@ -114,43 +144,15 @@ function Homework() {
         setAccessDenied(false)
         setSubject(access.subject)
 
-        const homeworksQuery = query(
-          collection(db, 'homeworks'),
-          where('subjectId', '==', subjectId)
-        )
-        
-        const homeworksSnapshot = await getDocs(homeworksQuery)
-        const subjectHomeworksData = homeworksSnapshot.docs.map(doc => ({
-          id: doc.id,
-          sourceCollection: 'homeworks',
-          visibility: 'subject',
-          ...doc.data()
-        }))
-
-        let studentHomeworksData = []
-        try {
-          const studentHomeworksQuery = query(
-            collection(db, 'studentHomeworks'),
-            where('subjectId', '==', subjectId),
-            where('studentId', '==', user.uid)
-          )
-          const studentHomeworksSnapshot = await getDocs(studentHomeworksQuery)
-          studentHomeworksData = studentHomeworksSnapshot.docs.map(doc => ({
-            id: doc.id,
-            sourceCollection: 'studentHomeworks',
-            visibility: 'student',
-            ...doc.data()
-          }))
-        } catch (err) {
-          console.warn('Student-specific homework could not be loaded:', err)
-        }
-
-        const homeworksData = [...subjectHomeworksData, ...studentHomeworksData]
+        const { homework: available } = await getClassMaterials(subjectId, 'homework')
+        const homeworksData = available
           .filter((homework) => !isHomeworkHiddenForStudent(homework, access.student))
+          .filter((homework) => matchesStudentMaterialRoute(homework, access.student))
         
         setHomeworks(homeworksData)
 
         setStudentName(access.student?.name || access.student?.displayName || '')
+        setHideHomeworkGuide(Boolean(access.student?.hideHomeworkGuide))
 
         // Load student's submissions for this subject
         const submissionsQuery = query(
@@ -362,7 +364,7 @@ function Homework() {
           <p className="text-gray-600">Download your homework assignments.</p>
         </div>
 
-        <HomeworkSubmissionGuide />
+        {!hideHomeworkGuide && <HomeworkSubmissionGuide />}
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-lg mb-6">
@@ -391,9 +393,15 @@ function Homework() {
               Due: {formatDate(selectedHomework.dueDate)}
             </p>
 
-            {selectedHomework.attachmentUrl && (
+            {(selectedHomework.attachmentUrl || selectedHomework.r2Key) && (
               <a
-                href={selectedHomework.attachmentUrl}
+                href={selectedHomework.r2Key ? '#' : selectedHomework.attachmentUrl}
+                onClick={(event) => {
+                  if (selectedHomework.r2Key) {
+                    event.preventDefault()
+                    openR2Material(selectedHomework.sourceCollection || 'homeworks', selectedHomework.id)
+                  }
+                }}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 text-green-700 hover:text-green-800 mb-6"
@@ -403,7 +411,7 @@ function Homework() {
               </a>
             )}
 
-            {!selectedHomework.attachmentUrl && (
+            {!selectedHomework.attachmentUrl && !selectedHomework.r2Key && (
               <p className="text-gray-600">No homework file attached.</p>
             )}
           </div>
@@ -428,7 +436,7 @@ function Homework() {
                     statusBadge = (
                       <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-green-100 text-green-700">
                         <CheckCircle className="h-3 w-3 mr-1" />
-                        Marked
+                        {submission.completedByAdmin && !submission.googleDocsUrl ? 'Done' : 'Marked'}
                       </span>
                     )
                   } else {
@@ -499,9 +507,15 @@ function Homework() {
                         {homework.description && (
                           <p className="text-gray-600 text-sm">{homework.description}</p>
                         )}
-                        {homework.attachmentUrl && (
+                        {(homework.attachmentUrl || homework.r2Key) && (
                           <a
-                            href={homework.attachmentUrl}
+                            href={homework.r2Key ? '#' : homework.attachmentUrl}
+                            onClick={(event) => {
+                              if (homework.r2Key) {
+                                event.preventDefault()
+                                openR2Material(homework.sourceCollection || 'homeworks', homework.id)
+                              }
+                            }}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-2 text-green-700 hover:text-green-800 text-sm"
@@ -532,7 +546,9 @@ function Homework() {
                                 )}
                                 <div className="flex-1 min-w-0">
                                   <p className={`text-sm font-medium ${submission.marked ? 'text-green-800' : 'text-yellow-800'}`}>
-                                    {submission.marked ? 'Marked by Teacher' : 'Pending Review'}
+                                    {submission.completedByAdmin && !submission.googleDocsUrl
+                                      ? 'Marked as done by your teacher'
+                                      : submission.marked ? 'Marked by Teacher' : 'Pending Review'}
                                   </p>
                                   <p className="text-sm text-gray-600 mt-1">
                                     Submitted: {submission.submittedAt?.toDate
@@ -547,18 +563,19 @@ function Homework() {
                                     </p>
                                   )}
                                   
-                                  {/* Show current link and open button */}
-                                  <div className="flex items-center gap-2 mt-3">
-                                    <a
-                                      href={submission.googleDocsUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 text-sm font-medium"
-                                    >
-                                      <ExternalLink className="h-4 w-4" />
-                                      Open Your Work
-                                    </a>
-                                  </div>
+                                  {submission.googleDocsUrl && (
+                                    <div className="flex items-center gap-2 mt-3">
+                                      <a
+                                        href={submission.googleDocsUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 text-sm font-medium"
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                        Open Your Work
+                                      </a>
+                                    </div>
+                                  )}
 
                                   {/* Update link option - only if not marked and not overdue */}
                                   {!submission.marked && !overdue && (

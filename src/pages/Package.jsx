@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { trackLeadConsultation } from '../utils/metaPixel'
+import SiteFooter from '../components/SiteFooter'
+import BrandMark from '../components/BrandMark'
 import {
-  GraduationCap,
   Menu,
   X,
   ArrowRight,
@@ -80,11 +81,12 @@ const testimonialVideos = [
   { src: testimonialVideo1, id: 1, name: 'Nihal', subjects: ['Maths', 'English Literature'], improvedBy: 1 }
 ]
 
-function Package() {
+function Package({ coursePage = false }) {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const year = searchParams.get('year') || '9'
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const [pricingMode, setPricingMode] = useState(coursePage ? 'bundle' : 'best')
   const [activeTestimonialIndex, setActiveTestimonialIndex] = useState(5)
   const [carouselTransitionEnabled, setCarouselTransitionEnabled] = useState(true)
   const [visibleTestimonialCount, setVisibleTestimonialCount] = useState(() => {
@@ -145,6 +147,19 @@ function Package() {
     improvedBy === 1 ? 'Improved by 1 grade' : `Improved by ${improvedBy} grades`
   )
 
+  const getPriceValue = (price) => Number(String(price).replace(/[^0-9.]/g, ''))
+
+  const getBundlePrice = (bundle) => {
+    return pricingMode === 'cheaper' ? bundle.cheaperPrice : getPriceValue(bundle.price)
+  }
+
+  const ultimateOnlyFeatures = [
+    'Personalised revision plan',
+    'Monthly mock/exam-question review',
+    'Weekly progress update to parents',
+    'Priority WhatsApp support during agreed hours',
+  ]
+
   const goToPreviousTestimonial = () => {
     setActiveTestimonialIndex((prev) => prev - 1)
   }
@@ -174,12 +189,12 @@ function Package() {
     return 'https://buy.stripe.com/4gMaEY7FR9x24xJc9vcjS2c'
   }
 
-  const getMathsEnglishLink = () => {
-    return 'https://buy.stripe.com/bJedRad0b38E2pB3CZcjS2a'
-  }
-
   const getEnglishScienceLink = () => {
     return 'https://buy.stripe.com/7sY5kE1htbFa8NZa1ncjS2k'
+  }
+
+  const getMathsEnglishLink = () => {
+    return 'https://buy.stripe.com/bJedRad0b38E2pB3CZcjS2a'
   }
 
   const getScienceMathsLink = () => {
@@ -204,10 +219,6 @@ function Package() {
 
   const getSingleEnglishLink = () => {
     return 'https://buy.stripe.com/3cI9AU6BNcJe2pB8XjcjS2j'
-  }
-
-  const getMathsScienceLink = () => {
-    return 'https://buy.stripe.com/28E28s9NZfVq3tF8XjcjS2b'
   }
 
   const getChemistryLink = () => {
@@ -249,8 +260,8 @@ function Package() {
     }
   }
 
-  const handleBundleCheckout = (bundleType) => {
-    const selectedBundle = bundles.find((bundle) => bundle.id === bundleType)
+  const handleBundleCheckout = (bundleType, bundleOverride = null) => {
+    const selectedBundle = bundleOverride || bundles.find((bundle) => bundle.id === bundleType) || packageBundles.find((bundle) => bundle.id === bundleType)
     rememberPendingCheckout(selectedBundle)
 
     switch (bundleType) {
@@ -265,9 +276,6 @@ function Package() {
         break
       case 'science-maths':
         window.location.href = getScienceMathsLink()
-        break
-      case 'maths-science':
-        window.location.href = getMathsScienceLink()
         break
       default:
         goToBooking()
@@ -319,7 +327,9 @@ function Package() {
       name: '24 Lesson Bundle',
       subjects: 'English, Maths & Science',
       price: '£66',
+      cheaperPrice: 54,
       perLesson: '£11.00 per lesson',
+      cheaperPerLesson: '£9 per lesson',
       period: '/week',
       popular: true,
       features: [
@@ -327,44 +337,11 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Covers Bio, Chem & Phys',
         'Covers Lit & Lang',
-      ],
-    },
-    {
-      id: 'maths-english',
-      name: '12 Lesson Bundle',
-      subjects: 'Maths & English',
-      price: '£39',
-      perLesson: '£13.00 per lesson',
-      period: '/week',
-      features: [
-        '12 lessons per month / 3 lessons a week',
-        'Exam Technique Focused',
-        'Unlimited Platform Access',
-        'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
-        'Covers Lit & Lang',
-      ],
-    },
-    {
-      id: 'maths-science',
-      name: '16 Lesson Bundle',
-      subjects: 'Maths & Science',
-      price: '£52',
-      perLesson: '£13.00 per lesson',
-      period: '/week',
-      features: [
-        '16 lessons per month / 4 lessons a week',
-        'Exam Technique Focused',
-        'Unlimited Platform Access',
-        'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
-        'Covers Bio, Chem & Phys',
       ],
     },
     {
@@ -372,15 +349,18 @@ function Package() {
       name: '20 Lesson Bundle',
       subjects: 'English & Science',
       price: '£60',
+      cheaperPrice: 50,
       perLesson: '£12.00 per lesson',
+      cheaperPerLesson: '£10 per lesson',
       period: '/week',
       features: [
         '20 lessons per month / 5 lessons a week',
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Covers Lit & Lang',
         'Covers Bio, Chem & Phys',
       ],
@@ -400,8 +380,9 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Covers Bio, Chem & Phys',
       ],
     },
@@ -417,8 +398,9 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Covers Lit & Lang',
       ],
     },
@@ -434,8 +416,9 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
       ],
     },
     {
@@ -450,8 +433,9 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Focuses on one science only',
       ],
     },
@@ -467,22 +451,166 @@ function Package() {
         'Exam Technique Focused',
         'Unlimited Platform Access',
         'Assessments',
-        'Exam Mastermind Lessons',
-        'Detailed feedback',
+        'All live recordings on the platform',
+        'Detailed feedback & Homework',
+        'Regular catch up session with parents',
         'Focuses on either Literature or Language',
       ],
     },
   ]
 
+  const packageBundles = [
+    {
+      id: 'maths-science-english',
+      name: '24 Lesson Bundle',
+      subjects: 'English, Maths & Science',
+      price: '£66',
+      period: '/week',
+      perLesson: '£11.00 per lesson',
+      popular: true,
+      features: [
+        '24 lessons per month / 6 lessons a week',
+        'Exam Technique Focused',
+        'Unlimited Platform Access',
+        'Assessments',
+        'Exam Mastermind Lessons',
+        'Detailed feedback',
+        'Covers Bio, Chem & Phys',
+        'Covers Lit & Lang',
+      ],
+    },
+    {
+      id: 'maths-english',
+      name: '12 Lesson Bundle',
+      subjects: 'Maths & English',
+      price: '£39',
+      period: '/week',
+      perLesson: '£13.00 per lesson',
+      features: [
+        '12 lessons per month / 3 lessons a week',
+        'Exam Technique Focused',
+        'Unlimited Platform Access',
+        'Assessments',
+        'Exam Mastermind Lessons',
+        'Detailed feedback',
+        'Covers Lit & Lang',
+      ],
+    },
+    {
+      id: 'science-maths',
+      name: '16 Lesson Bundle',
+      subjects: 'Maths & Science',
+      price: '£52',
+      period: '/week',
+      perLesson: '£13.00 per lesson',
+      features: [
+        '16 lessons per month / 4 lessons a week',
+        'Exam Technique Focused',
+        'Unlimited Platform Access',
+        'Assessments',
+        'Exam Mastermind Lessons',
+        'Detailed feedback',
+        'Covers Bio, Chem & Phys',
+      ],
+    },
+    {
+      id: 'english-science',
+      name: '20 Lesson Bundle',
+      subjects: 'English & Science',
+      price: '£60',
+      period: '/week',
+      perLesson: '£12.00 per lesson',
+      features: [
+        '20 lessons per month / 5 lessons a week',
+        'Exam Technique Focused',
+        'Unlimited Platform Access',
+        'Assessments',
+        'Exam Mastermind Lessons',
+        'Detailed feedback',
+        'Covers Lit & Lang',
+        'Covers Bio, Chem & Phys',
+      ],
+    },
+  ]
+
+  const basicBundleFeatures = [
+    '24 lessons per month / 6 lessons a week',
+    'Exam Technique Focused',
+    'All live recordings on the platform',
+    'Unlimited Platform Access',
+    'Assessments',
+    'Covers Bio, Chem & Phys',
+    'Covers Lit & Lang',
+  ]
+
+  const courseBundleSupportFeatures = [
+    'Detailed feedback & Homework',
+    'Priority homework feedback',
+    'Regular catch up session with parents',
+  ]
+
+  const courseBundles = bundles.filter((bundle) => bundle.id !== 'english-science').flatMap((bundle) => {
+    if (!bundle.popular) {
+      return [{
+        ...bundle,
+        baseBundleId: bundle.id,
+        tierLabel: 'Bundle',
+      }]
+    }
+
+    return [
+      {
+        ...bundle,
+        id: `${bundle.id}-basic`,
+        baseBundleId: bundle.id,
+        name: 'Pass-Booster Plan',
+        tierLabel: 'Basic',
+        price: '£54',
+        perLesson: '£9 per lesson',
+        cheaperPrice: null,
+        cheaperPerLesson: null,
+        isBasic: true,
+        popular: false,
+        features: [...basicBundleFeatures],
+      },
+      {
+        ...bundle,
+        baseBundleId: bundle.id,
+        tierLabel: 'Best Value',
+        name: 'Grade 7-9 Accelerator',
+        cheaperPrice: null,
+        cheaperPerLesson: null,
+        features: [...basicBundleFeatures, ...courseBundleSupportFeatures],
+      },
+      {
+        ...bundle,
+        id: `${bundle.id}-ultimate`,
+        baseBundleId: bundle.id,
+        tierLabel: 'Ultimate',
+        name: 'Complete GCSE Mastery',
+        price: '£84',
+        cheaperPrice: null,
+        cheaperPerLesson: null,
+        isUltimate: true,
+        popular: false,
+        features: [...basicBundleFeatures, ...courseBundleSupportFeatures, ...ultimateOnlyFeatures],
+      },
+    ]
+  })
+
+  const visibleBundles = coursePage
+    ? courseBundles
+    : packageBundles
+
   return (
-    <div className="min-h-screen bg-white">
+    <div className="public-page package-page min-h-screen bg-white">
       {/* Skip to main content link */}
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-blue-600 focus:text-white focus:rounded-lg">
         Skip to main content
       </a>
 
       {/* Cohort Banner */}
-      <div className="w-full bg-[#0B3D91] text-white text-center text-sm sm:text-base md:text-lg font-bold py-3 px-4 shadow-md">
+      <div className="cohort-banner">
         <span className="inline-flex items-center gap-2 animate-pulse">
           <span className="relative flex h-3 w-3">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
@@ -493,11 +621,11 @@ function Package() {
       </div>
 
       {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-white shadow-sm" role="navigation" aria-label="Main navigation">
+      <nav className="site-nav sticky top-0 z-50" role="navigation" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center h-16">
+          <div className="site-nav-inner">
             <div className="flex items-center">
-              <GraduationCap className="h-8 w-8 text-blue-600" aria-hidden="true" />
+              <BrandMark className="h-8 w-8 rounded-lg" />
               <span className="ml-2 text-2xl font-bold text-gray-900">MySchola</span>
             </div>
 
@@ -585,20 +713,23 @@ function Package() {
 
       <main id="main-content">
         {/* Hero Section */}
-        <section className="pt-32 pb-16 px-4 sm:px-6 lg:px-8 bg-gradient-to-br from-blue-50 to-indigo-100" aria-label="Package hero section">
+        <section className={`${coursePage ? 'pt-24 pb-6' : 'pt-32 pb-16'} px-4 sm:px-6 lg:px-8 bg-gradient-to-br from-blue-50 to-indigo-100`} aria-label="Package hero section">
           <div className="max-w-7xl mx-auto text-center">
-            <p className="text-lg sm:text-xl text-blue-600 font-semibold mb-4">
+            <p className={`${coursePage ? 'mb-2 text-sm' : 'mb-4 text-lg sm:text-xl'} font-keyword text-blue-600 font-semibold`}>
               Year {year} Course
             </p>
-            <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-gray-900 mb-6 tracking-tight">
-              Choose Your <span className="text-blue-600">Group Learning Package</span>
+            <h1 className={`${coursePage ? 'mb-2 text-3xl sm:text-4xl' : 'mb-6 text-4xl sm:text-5xl md:text-6xl'} font-extrabold tracking-tight text-gray-900`}>
+              Choose Your{' '}
+              <span className="font-keyword text-blue-600">{coursePage ? 'GCSE Package' : 'Group Learning Package'}</span>
             </h1>
-            <p className="text-lg sm:text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-              Flexible pricing options tailored for Year {year} students. All packages include expert tutoring, detailed feedback, and exam preparation.
-            </p>
+            {!coursePage && (
+              <p className="text-lg sm:text-xl text-gray-600 max-w-3xl mx-auto mb-8">
+                Flexible pricing options tailored for Year {year} students. All packages include expert tutoring, detailed feedback, and exam preparation.
+              </p>
+            )}
             <Link
               to="/courses"
-              className="inline-flex items-center gap-2 text-blue-600 font-semibold hover:text-blue-700 transition"
+              className={`${coursePage ? 'text-sm' : 'text-base'} inline-flex items-center gap-2 font-semibold text-blue-600 transition hover:text-blue-700`}
             >
               <ArrowLeft className="h-5 w-5" />
               Back to Year Selection
@@ -607,81 +738,160 @@ function Package() {
         </section>
 
         {/* Bundle Packages */}
-        <section className="py-16 px-4 sm:px-6 lg:px-8" aria-labelledby="bundles-heading">
+        <section className={`${coursePage ? 'py-6' : 'py-16'} px-4 sm:px-6 lg:px-8`} aria-labelledby="bundles-heading">
           <div className="max-w-7xl mx-auto">
-            <h2 id="bundles-heading" className="text-3xl sm:text-4xl font-bold text-center text-gray-900 mb-12">
-              Bundle Packages
-            </h2>
-            <div className="grid md:grid-cols-3 gap-6 lg:gap-8 max-w-6xl mx-auto">
-              {bundles.map((bundle, idx) => (
+            {coursePage ? (
+              <h2 id="bundles-heading" className="sr-only">Choose your package</h2>
+            ) : (
+              <div className="max-w-3xl mx-auto text-center mb-8">
+                <h2 id="bundles-heading" className="text-3xl sm:text-4xl font-bold text-gray-900">
+                  Bundle Packages
+                </h2>
+              </div>
+            )}
+
+            <div className={`${coursePage ? 'mb-6' : 'hidden'} max-w-xl mx-auto rounded-2xl border border-blue-100 bg-blue-50/70 p-2 shadow-sm`}>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Choose package pricing option">
+                <button
+                  type="button"
+                  aria-pressed={pricingMode === (coursePage ? 'bundle' : 'best')}
+                  onClick={() => setPricingMode(coursePage ? 'bundle' : 'best')}
+                  className={`flex min-h-[68px] flex-col items-center justify-center rounded-xl px-4 py-3 text-sm sm:text-base font-bold transition ${
+                    pricingMode === (coursePage ? 'bundle' : 'best')
+                      ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
+                      : 'text-blue-900 hover:bg-white'
+                  }`}
+                >
+                  {coursePage ? 'Bundle' : 'Best Price'}
+                  <span className={`block text-xs font-medium mt-0.5 ${pricingMode === (coursePage ? 'bundle' : 'best') ? 'text-blue-100' : 'text-blue-700'}`}>
+                    {coursePage ? 'Multi-subject support' : 'Full support included'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={pricingMode === (coursePage ? 'single' : 'cheaper')}
+                  onClick={() => setPricingMode(coursePage ? 'single' : 'cheaper')}
+                  className={`flex min-h-[68px] flex-col items-center justify-center rounded-xl px-4 py-3 text-sm sm:text-base font-bold transition ${
+                    pricingMode === (coursePage ? 'single' : 'cheaper')
+                      ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
+                      : 'text-blue-900 hover:bg-white'
+                  }`}
+                >
+                  {coursePage ? 'Single Subject' : 'Cheaper Option'}
+                  <span className={`block text-xs font-medium mt-0.5 ${pricingMode === (coursePage ? 'single' : 'cheaper') ? 'text-blue-100' : 'text-blue-700'}`}>
+                    {coursePage ? 'Choose one subject' : 'Save £4 per week'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {(!coursePage || pricingMode === 'bundle') && (
+              <div className={`mx-auto grid w-full items-stretch ${coursePage ? 'max-w-6xl gap-4 lg:gap-5 xl:grid-cols-3' : 'max-w-6xl gap-6 lg:gap-8 md:grid-cols-3'} sm:grid-cols-2`}>
+              {visibleBundles.map((bundle, idx) => (
                 <div
-                  key={idx}
-                  className={`relative rounded-2xl p-6 sm:p-8 flex flex-col ${
-                    bundle.popular
-                      ? 'bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-2xl scale-105'
-                      : 'bg-white border-2 border-gray-200 text-gray-900 hover:border-blue-400'
+                  key={`${bundle.id}-${idx}`}
+                  className={`relative flex flex-col rounded-2xl ${coursePage ? 'p-5 sm:p-6' : 'p-6 sm:p-8'} ${
+                    coursePage && !bundle.isUltimate
+                      ? 'border-2 border-gray-200 bg-white text-gray-900 hover:border-blue-400'
+                      : bundle.popular
+                      ? 'bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-2xl md:scale-105'
+                      : bundle.isUltimate
+                        ? 'bg-gradient-to-br from-slate-900 to-indigo-950 text-white shadow-2xl border border-indigo-500/30'
+                        : 'bg-white border-2 border-gray-200 text-gray-900 hover:border-blue-400'
                   } transition-all duration-300`}
                 >
                   {bundle.popular && (
-                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-yellow-400 text-yellow-900 px-4 py-1 rounded-full text-sm font-bold">
-                      MOST POPULAR
+                    <div className="absolute -top-4 left-1/2 -translate-x-1/2 rounded-full bg-yellow-400 px-4 py-1 text-sm font-bold text-yellow-900">
+                      {coursePage ? 'BEST VALUE' : 'MOST POPULAR'}
                     </div>
                   )}
-                  <h3 className={`text-xl font-bold mb-1 ${bundle.popular ? 'text-white' : 'text-gray-900'}`}>
+                  <h3 className={`${coursePage ? 'text-lg' : 'text-xl'} mb-1 font-bold ${bundle.isUltimate || (!coursePage && bundle.popular) ? 'text-white' : 'text-gray-900'}`}>
                     {bundle.name}
                   </h3>
-                  <p className={`text-sm mb-4 ${bundle.popular ? 'text-blue-100' : 'text-gray-500'}`}>
-                    {bundle.subjects}
+                  <p className={`mb-3 text-sm ${!coursePage && bundle.popular ? 'text-blue-100' : bundle.isUltimate ? 'text-indigo-200' : 'text-gray-500'}`}>
+                    {bundle.tierLabel ? `${bundle.tierLabel} · ${bundle.subjects}` : bundle.subjects}
                   </p>
                   <div className="mb-2">
-                    <span className={`text-4xl font-extrabold ${bundle.popular ? 'text-white' : 'text-gray-900'}`}>
-                      {bundle.price}
+                    <span className={`${coursePage ? 'text-3xl' : 'text-4xl'} font-extrabold ${bundle.isUltimate || (!coursePage && bundle.popular) ? 'text-white' : 'text-gray-900'}`}>
+                      {coursePage ? `£${getBundlePrice(bundle)}` : bundle.price}
                     </span>
-                    <span className={`text-lg ${bundle.popular ? 'text-blue-200' : 'text-gray-500'}`}>
+                    <span className={`text-lg ${!coursePage && bundle.popular ? 'text-blue-200' : bundle.isUltimate ? 'text-indigo-200' : 'text-gray-500'}`}>
                       {bundle.period}
                     </span>
                   </div>
-                  {bundle.originalPrice && (
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-sm line-through ${bundle.popular ? 'text-blue-200' : 'text-gray-400'}`}>
-                        {bundle.originalPrice}
-                      </span>
-                      <span className="text-xs font-bold bg-red-500 text-white px-2 py-0.5 rounded">
-                        SAVE {bundle.savingsPercent}
-                      </span>
-                    </div>
-                  )}
-                  {bundle.perLesson && (
-                    <div className={`text-sm font-bold mb-2 ${bundle.popular ? 'text-green-300' : 'text-green-600'}`}>
+                  {!coursePage && bundle.perLesson && (
+                    <div className="mb-2 text-sm font-bold text-green-600">
                       {bundle.perLesson}
                     </div>
                   )}
-                  <ul className="space-y-3 mb-4 flex-grow">
+                  {pricingMode === 'cheaper' && (
+                    <div className={`flex items-center gap-2 mb-1 text-sm ${bundle.popular ? 'text-blue-100' : 'text-gray-500'}`}>
+                      <span className="line-through">{bundle.price}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${bundle.popular ? 'bg-white/20 text-white' : 'bg-green-100 text-green-700'}`}>
+                        £{getPriceValue(bundle.price) - bundle.cheaperPrice} less
+                      </span>
+                    </div>
+                  )}
+                  <ul className={`${coursePage ? 'space-y-1.5' : 'space-y-3'} mb-4 flex-grow`}>
                     {bundle.features.map((feature, fidx) => (
-                      <li key={fidx} className="flex items-start gap-3">
-                        <Check className={`h-5 w-5 flex-shrink-0 mt-0.5 ${bundle.popular ? 'text-green-300' : 'text-green-500'}`} />
-                        <span className={`text-sm ${bundle.popular ? 'text-blue-50' : 'text-gray-700'}`}>{feature}</span>
+                      <li
+                        key={fidx}
+                        className={`group flex items-start ${coursePage ? 'min-h-6 gap-2' : 'gap-3'}`}
+                      >
+                        <Check className={`${coursePage ? 'h-5 w-5' : 'h-5 w-5'} mt-0.5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${bundle.isUltimate || (!coursePage && bundle.popular) ? 'text-green-300' : 'text-green-500'}`} strokeWidth={3} aria-hidden="true" />
+                        <span className={`${coursePage ? 'text-xs leading-4' : 'text-sm'} ${!coursePage && bundle.popular ? 'text-blue-50' : bundle.isUltimate ? 'text-indigo-50' : 'text-gray-700'}`}>
+                          {feature}
+                        </span>
                       </li>
                     ))}
                   </ul>
                   <button
                     type="button"
-                    onClick={() => handleBundleCheckout(bundle.id)}
+                    onClick={() => coursePage && bundle.isBasic
+                      ? goToBooking()
+                      : pricingMode === 'best' || coursePage
+                        ? handleBundleCheckout(bundle.id, coursePage ? bundle : null)
+                        : goToBooking()}
                     className="w-full py-3 rounded-lg font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 min-h-[44px] touch-manipulation bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-600"
                   >
-                    Buy GCSE Tuition Package
+                    {coursePage ? 'Try 7 Days for £15' : 'Buy GCSE Tuition Package'}
                   </button>
                 </div>
               ))}
-            </div>
+              </div>
+            )}
+
+            {coursePage && pricingMode === 'bundle' && (
+              <div className="mx-auto mt-5 max-w-3xl">
+                <a
+                  href="https://wa.me/447344193804?text=I%27d%20like%20to%20customise%20my%20GCSE%20tuition%20bundle"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={trackLeadWhatsApp}
+                  className="group flex min-h-[72px] items-center gap-3 rounded-2xl border-2 border-blue-100 bg-white px-5 py-4 text-left shadow-sm transition hover:border-blue-400 hover:bg-blue-50/50 focus:outline-none focus:ring-4 focus:ring-blue-200"
+                  aria-label="Customise your bundle on WhatsApp"
+                >
+                  <MessageCircle className="h-5 w-5 flex-shrink-0 text-blue-600" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base font-bold text-slate-900">Customise your bundle</span>
+                    <span className="mt-1 block text-sm font-normal text-slate-500">Contact us for custom subject plans</span>
+                  </span>
+                  <span className="flex-shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition group-hover:bg-blue-700">
+                    Message us
+                  </span>
+                </a>
+              </div>
+            )}
+
           </div>
         </section>
 
         {/* Individual Pricing */}
-        <section className="py-16 px-4 sm:px-6 lg:px-8 bg-gray-50" aria-labelledby="individual-heading">
+        {(!coursePage || pricingMode === 'single') && (
+        <section className="py-16 px-4 sm:px-6 lg:px-8 bg-white" aria-labelledby="individual-heading">
           <div className="max-w-7xl mx-auto">
             <h2 id="individual-heading" className="text-3xl sm:text-4xl font-bold text-center text-gray-900 mb-12">
-              Individual Subject Pricing
+              {coursePage ? 'Single Subject Pricing' : 'Individual Subject Pricing'}
             </h2>
             <div className="grid md:grid-cols-3 gap-6">
               {individualPricing.map((item, idx) => (
@@ -702,8 +912,8 @@ function Package() {
                   )}
                   <ul className="space-y-3 mb-8 flex-grow">
                     {item.features.map((feature, fidx) => (
-                      <li key={fidx} className="flex items-start gap-3">
-                        <Check className="h-5 w-5 text-green-500 flex-shrink-0 mt-0.5" />
+                      <li key={fidx} className="group flex items-start gap-3">
+                        <Check className="mt-0.5 h-5 w-5 flex-shrink-0 text-green-500 transition-transform duration-200 group-hover:scale-110" strokeWidth={3} aria-hidden="true" />
                         <span className="text-sm text-gray-700">{feature}</span>
                       </li>
                     ))}
@@ -720,6 +930,7 @@ function Package() {
             </div>
           </div>
         </section>
+        )}
 
         {/* Testimonials Section */}
         <section className="py-20 px-4 sm:px-6 lg:px-8 bg-white" aria-labelledby="testimonials-heading">
@@ -807,12 +1018,13 @@ function Package() {
       </main>
 
       {/* Footer */}
-      <footer className="bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
+      <SiteFooter />
+      <footer className="legacy-route-footer bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8" role="contentinfo">
         <div className="max-w-7xl mx-auto">
           <div className="grid md:grid-cols-4 gap-8 mb-8">
             <div>
               <div className="flex items-center mb-4">
-                <GraduationCap className="h-8 w-8 text-blue-400" aria-hidden="true" />
+                <BrandMark className="h-8 w-8 rounded-lg" />
                 <span className="ml-2 text-2xl font-bold">MySchola</span>
               </div>
               <p className="text-gray-400">Expert GCSE tutoring for Years 9-11 via Zoom.</p>
@@ -838,7 +1050,6 @@ function Package() {
               <h4 className="font-semibold mb-4">Contact</h4>
               <ul className="space-y-2 text-gray-400" role="list">
                 <li><a href="mailto:support@myschola.uk" className="hover:text-white transition">support@myschola.uk</a></li>
-                <li><a href="tel:+447344193804" className="hover:text-white transition">+44 7344 193804</a></li>
                 <li>
                   <a
                     href="https://wa.me/447344193804"
@@ -865,7 +1076,7 @@ function Package() {
             </div>
           </div>
           <div className="border-t border-gray-800 pt-8 text-center text-gray-400">
-            <p>&copy; {new Date().getFullYear()} MySchola. All rights reserved. Tutoring for Years 9-11.</p>
+            <p>&copy; {new Date().getFullYear()} MySchola Limited. All rights reserved. Tutoring for Years 9-11.</p>
           </div>
         </div>
       </footer>
@@ -876,7 +1087,7 @@ function Package() {
         target="_blank"
         rel="noopener noreferrer"
         onClick={trackLeadWhatsApp}
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
+        className="floating-whatsapp fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-green-500 text-white p-3 sm:p-4 rounded-full shadow-2xl hover:bg-green-600 active:bg-green-700 transition-all duration-300 hover:scale-110 active:scale-95 z-50 focus:outline-none focus:ring-4 focus:ring-green-300 min-w-[56px] min-h-[56px] flex items-center justify-center touch-manipulation"
         aria-label="Contact us on WhatsApp"
       >
         <MessageCircle className="h-5 w-5 sm:h-6 sm:w-6" />
