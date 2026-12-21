@@ -4,7 +4,7 @@ export const groupLessons = [
     status: 'active',
     subject: 'English Language',
     time: '6:00 PM - 7:00 PM',
-    board: 'AQA, Edexcel & OCR',
+    board: 'AQA',
     level: 'Foundation & Higher',
     color: 'bg-red-500'
   },
@@ -13,7 +13,7 @@ export const groupLessons = [
     status: 'active',
     subject: 'Biology',
     time: '7:15 PM - 8:15 PM',
-    board: 'AQA, Edexcel & OCR',
+    board: 'AQA',
     level: 'Higher Tier',
     color: 'bg-green-500'
   },
