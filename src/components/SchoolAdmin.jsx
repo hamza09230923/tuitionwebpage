@@ -2,7 +2,7 @@ import { teacherCourse as teacherRoute, courseFromKey, groupLabel, yearMatches }
 import { useEffect, useState } from 'react'
 import {
   ArrowLeft, Atom, BookOpen, Calculator, CalendarDays, Check, ChevronRight, Clock3,
-  FlaskConical, GraduationCap, Leaf, LibraryBig, Pencil, Plus, Search, UserRound, Users
+  Eye, EyeOff, FlaskConical, GraduationCap, Leaf, LibraryBig, Pencil, Plus, RefreshCw, Search, UserRound, Users
 } from 'lucide-react'
 import { collection, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -46,16 +46,88 @@ function Input({ title, value, change, ...props }) {
   </label>
 }
 
+const securePasswordCharacters = [
+  'ABCDEFGHJKLMNPQRSTUVWXYZ',
+  'abcdefghijkmnopqrstuvwxyz',
+  '23456789',
+  '!@#$%^&*+-=?'
+]
+
+function secureRandomIndex(max) {
+  const values = new Uint32Array(1)
+  const limit = Math.floor(0x100000000 / max) * max
+  do {
+    crypto.getRandomValues(values)
+  } while (values[0] >= limit)
+  return values[0] % max
+}
+
+function generateSecurePassword(length = 16) {
+  const characters = securePasswordCharacters.map(chars => chars[secureRandomIndex(chars.length)])
+  const allCharacters = securePasswordCharacters.join('')
+  while (characters.length < length) characters.push(allCharacters[secureRandomIndex(allCharacters.length)])
+  for (let index = characters.length - 1; index > 0; index -= 1) {
+    const swapIndex = secureRandomIndex(index + 1)
+    ;[characters[index], characters[swapIndex]] = [characters[swapIndex], characters[index]]
+  }
+  return characters.join('')
+}
+
 function AccountFields({ draft, patch }) {
+  const [showInitialPassword, setShowInitialPassword] = useState(false)
   const registrationDate = draft.createdAt?.toDate ? draft.createdAt.toDate() : (draft.createdAt ? new Date(draft.createdAt) : null)
   const canUseRegistrationDate = registrationDate && !Number.isNaN(registrationDate.getTime())
   return <div className={`grid gap-4 sm:grid-cols-2 ${draft.action === 'createTutor' ? 'lg:grid-cols-3' : ''}`}>
     <Input title="Full name" required autoComplete="off" value={draft.name} change={name => patch({ name })} />
     <Input title="Login email" type="email" required autoComplete="off" maxLength={254} value={draft.email} change={email => patch({ email })} />
-    {!draft.uid && <Input title="Initial password" type="password" autoComplete="new-password" required minLength={8}
-      value={draft.password} change={password => patch({ password })} />}
-    {draft.action === 'saveStudent' && <Input title="School year" placeholder="Year 11" maxLength={40}
-      value={draft.schoolYear} change={schoolYear => patch({ schoolYear })} />}
+    {!draft.uid && <label className="block text-sm font-medium text-slate-700">Initial password
+      <div className="relative mt-1.5">
+        <input
+          className={`${control} pr-11`}
+          maxLength={120}
+          type={showInitialPassword ? 'text' : 'password'}
+          autoComplete="new-password"
+          required
+          minLength={8}
+          value={draft.password || ''}
+          onChange={e => patch({ password: e.target.value })}
+        />
+        <button
+          type="button"
+          className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center text-slate-500 hover:text-blue-700"
+          onClick={() => setShowInitialPassword(visible => !visible)}
+          aria-label={showInitialPassword ? 'Hide initial password' : 'Show initial password'}
+          title={showInitialPassword ? 'Hide password' : 'Show password'}
+        >
+          {showInitialPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </div>
+      <button
+        type="button"
+        className={`${secondary} mt-2 w-full sm:w-auto`}
+        onClick={() => {
+          patch({ password: generateSecurePassword() })
+          setShowInitialPassword(true)
+        }}
+      >
+        <RefreshCw size={16} /> Generate safe password
+      </button>
+    </label>}
+    {draft.action === 'saveStudent' && <label className="block text-sm font-medium text-slate-700">School year
+      <select
+        className={field}
+        required
+        value={draft.schoolYear || ''}
+        onChange={e => patch({ schoolYear: e.target.value })}
+      >
+        <option value="" disabled>Select school year</option>
+        <option value="Year 7">Year 7</option>
+        <option value="Year 8">Year 8</option>
+        <option value="Year 9">Year 9</option>
+        <option value="Year 10">Year 10</option>
+        <option value="Year 11">Year 11</option>
+      </select>
+    </label>}
     {draft.action === 'saveStudent' && <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
       <p className="text-sm font-semibold text-amber-950">Homework and recording visibility</p>
       <p className="mt-1 text-sm text-amber-900">

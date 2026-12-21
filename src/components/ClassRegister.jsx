@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import {
   ArrowLeft, BookOpen, Check, ChevronRight, ClipboardList, FileText,
-  GraduationCap, NotebookPen, RotateCcw, Search, StickyNote, Users
+  NotebookPen, RotateCcw, Search, StickyNote, UserRound, Users
 } from 'lucide-react'
 
 function Initials({ name, large = false }) {
@@ -28,7 +28,7 @@ function StudentProfile({ student, course, present, onBack }) {
           <ArrowLeft size={16} />Register
         </button>
         <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-blue-800">
-          <GraduationCap size={18} />Student profile
+          <UserRound size={18} />Student profile
         </p>
         <span className="text-xs font-medium text-slate-500">Read only</span>
       </div>

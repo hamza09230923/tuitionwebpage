@@ -525,6 +525,7 @@ function Admin() {
   const [subjects, setSubjects] = useState([])
   const [selectedSubject, setSelectedSubject] = useState('')
   const [selectedSubjectData, setSelectedSubjectData] = useState(null)
+  const [manageTierFilter, setManageTierFilter] = useState('all')
   const [activeTab, setActiveTab] = useState('recording')
   const [showTutorHandbook, setShowTutorHandbook] = useState(false)
   
@@ -732,7 +733,21 @@ function Admin() {
   const allResourceStudentsSelected = enrolledStudents.length > 0 && (
     selectedResourceStudents.length === enrolledStudents.length
   )
-  const groupedHomeworks = groupHomeworksForSubmissions(homeworks)
+  const tierFilterTabs = ['manage', 'manage-homework', 'view-submissions']
+  const showManageTierFilter = tierFilterTabs.includes(activeTab) &&
+    selectedSubject && !isEnglishSubjectData(selectedSubjectData)
+  const matchesManageTierFilter = (item) => (
+    manageTierFilter === 'all' ||
+    normalizeAcademicRouteValue(item?.tier) === normalizeAcademicRouteValue(manageTierFilter)
+  )
+  const visibleManagedRecordings = managedRecordings.filter(matchesManageTierFilter)
+  const visibleManagedHomeworks = managedHomeworks.filter(matchesManageTierFilter)
+  const visibleSubmissionHomeworks = homeworks.filter(matchesManageTierFilter)
+  const visibleSubmissionHomeworkIds = new Set(visibleSubmissionHomeworks.map((item) => String(item.id)))
+  const visibleSubmissions = submissions.filter((submission) => (
+    manageTierFilter === 'all' || visibleSubmissionHomeworkIds.has(String(submission.homeworkId))
+  ))
+  const visibleGroupedHomeworks = groupHomeworksForSubmissions(visibleSubmissionHomeworks)
 
   const openManagedMaterial = async (material, materialType) => {
     const collectionName = materialType === 'recording'
@@ -1199,6 +1214,7 @@ function Admin() {
     setSelectedResourceStudentIds([])
     setRosterFilter('all')
     setSubmissionFilter('all')
+    setManageTierFilter('all')
   }, [selectedSubject, subjects, isTeacher, teacherProfile])
 
   useEffect(() => {
@@ -2091,7 +2107,7 @@ function Admin() {
                 loading={teacherRostersLoading}
                 retry={() => setRosterRefresh(value => value + 1)}
                 selectedSubject={selectedSubject}
-                chooseClass={id => changeTutorTab('students', id)}
+                chooseClass={id => changeTutorTab(activeTab, id)}
                 tab={activeTab}
                 busy={loading}
               />
@@ -2130,6 +2146,30 @@ function Admin() {
               </option>
             ))}
           </select>
+          {showManageTierFilter && (
+            <div className="mt-4" role="group" aria-label="Course tier">
+              <p className="mb-2 text-sm font-semibold text-slate-700">Course tier</p>
+              <div className="flex flex-wrap gap-2">
+                {[['all', 'All'], ['Foundation', 'Foundation'], ['Higher', 'Higher']].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setManageTierFilter(value)}
+                    className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                      manageTierFilter === value
+                        ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+                        : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                Choose Foundation or Higher to view that course separately.
+              </p>
+            </div>
+          )}
           {isUploadTab && groupOptions.length > 0 && <label className="mt-3 block text-sm font-medium">
             Class group
             <select className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2"
@@ -2331,14 +2371,14 @@ function Admin() {
               <div className="text-center py-8 text-gray-600">
                 Loading recordings...
               </div>
-            ) : managedRecordings.length === 0 ? (
+            ) : visibleManagedRecordings.length === 0 ? (
               <div className="text-center py-8">
                 <Video className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-600">No recordings found for this subject.</p>
+                <p className="text-gray-600">No recordings found for this course tier.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {managedRecordings.map((recording) => {
+                {visibleManagedRecordings.map((recording) => {
                   const targetStudents = getRecordingTargetStudents(recording, enrolledStudents)
                   const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(recording, student))
                   const isPublished = recording.approvalStatus === 'approved'
@@ -2522,14 +2562,14 @@ function Admin() {
               <div className="text-center py-8 text-gray-600">
                 Loading homework...
               </div>
-            ) : managedHomeworks.length === 0 ? (
+            ) : visibleManagedHomeworks.length === 0 ? (
               <div className="text-center py-8">
                 <FileText className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-600">No homework found for this subject.</p>
+                <p className="text-gray-600">No homework found for this course tier.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {managedHomeworks.map((homework) => {
+                {visibleManagedHomeworks.map((homework) => {
                   const overdue = isHomeworkOverdue(homework.dueDate)
                   const targetStudents = getHomeworkTargetStudents(homework, enrolledStudents)
                   const matchingStudents = targetStudents.filter((student) => matchesStudentMaterialRoute(homework, student))
@@ -3154,7 +3194,7 @@ function Admin() {
                       : 'bg-blue-50 border border-blue-200 hover:bg-blue-100'
                   }`}
                 >
-                  <p className="text-2xl font-bold text-blue-600">{groupedHomeworks.length}</p>
+                  <p className="text-2xl font-bold text-blue-600">{visibleGroupedHomeworks.length}</p>
                   <p className="text-sm text-gray-600">Homework in this subject</p>
                 </button>
                 <button 
@@ -3165,7 +3205,7 @@ function Admin() {
                       : 'bg-emerald-50 border border-emerald-200 hover:bg-emerald-100'
                   }`}
                 >
-                  <p className="text-2xl font-bold text-emerald-700">{submissions.length}</p>
+                  <p className="text-2xl font-bold text-emerald-700">{visibleSubmissions.length}</p>
                   <p className="text-sm text-gray-600">Submitted</p>
                 </button>
                 <button 
@@ -3188,7 +3228,7 @@ function Admin() {
                   }`}
                 >
                   <p className="text-2xl font-bold text-yellow-600">
-                    {submissions.filter(s => !s.marked).length}
+                    {visibleSubmissions.filter(s => !s.marked).length}
                   </p>
                   <p className="text-sm text-gray-600">Pending review</p>
                 </button>
@@ -3212,7 +3252,7 @@ function Admin() {
 
                 // Helper to get submission for a student and homework
                 const getSubmission = (studentId, homeworkIds) => {
-                  return submissions.find((s) => s.studentId === studentId && homeworkIds.has(String(s.homeworkId)))
+                  return visibleSubmissions.find((s) => s.studentId === studentId && homeworkIds.has(String(s.homeworkId)))
                 }
 
                 const getStudentStatus = (student, homeworkIds, dueDate) => {
@@ -3245,7 +3285,7 @@ function Admin() {
                   }
                 }
 
-                if (groupedHomeworks.length === 0) {
+                if (visibleGroupedHomeworks.length === 0) {
                   return (
                     <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
                       <Folder className="h-12 w-12 text-gray-400 mx-auto mb-4" />
@@ -3254,7 +3294,7 @@ function Admin() {
                   )
                 }
 
-                return groupedHomeworks.map((group) => {
+                return visibleGroupedHomeworks.map((group) => {
                   const homeworkIds = new Set(group.items.map((item) => String(item.id)))
                   const hwId = group.key
                   const isExpanded = expandedHomework[hwId] !== false
