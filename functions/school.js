@@ -1,4 +1,4 @@
-const { courseKey: classKey, courseId, teacherCourse: tutorCourse, yearMatches, classGroup } = require('./course.mjs')
+const { courseKey: classKey, courseId, teacherCourse: tutorCourse, yearMatches, classGroup } = require('./course.cjs')
 const { FieldValue } = require('firebase-admin/firestore')
 
 const clean = (value, limit = 120) => {
@@ -17,9 +17,18 @@ function course(subjectId, settings) {
   const { examBoard, tier } = settings
   const group = classGroup(settings.classGroup)
   if (!['AQA', 'Edexcel'].includes(examBoard)) throw new Error('Select an exam board')
-  if (subjectId.startsWith('english_')) return { examBoard, tier: null, classGroup: group }
+  if (subjectId.startsWith('english_')) {
+    if (examBoard !== 'AQA') throw new Error('English classes must use AQA')
+    return { examBoard, tier: null, classGroup: group }
+  }
   if (!['Higher', 'Foundation'].includes(tier)) throw new Error('Select a tier')
   return { examBoard, tier, classGroup: group }
+}
+
+function studentExamBoard(value, fallback) {
+  const board = clean(value || fallback, 20)
+  if (!['AQA', 'Edexcel'].includes(board)) throw new Error('Select a student exam board')
+  return board
 }
 
 function rosterEntry(id, student, subjectId, teacher) {
@@ -30,7 +39,7 @@ function rosterEntry(id, student, subjectId, teacher) {
   // Only the academic fields for this class cross the tutor boundary.
   return {
     id, name: student.name || student.displayName || student.studentName || 'Student',
-    schoolYear: student.schoolYear || '', examBoard: setting.examBoard,
+    schoolYear: student.schoolYear || '', examBoard: setting.studentExamBoard || setting.examBoard,
     tier: setting.tier || '', grade: setting.grade || '', texts: setting.texts || '',
     poems: setting.poems || '', notes: setting.notes || ''
   }
@@ -43,8 +52,10 @@ function studentFields(input, existing = {}) {
     const id = validId(item.subjectId)
     if (Object.hasOwn(subjectSettings, id)) throw new Error('Select one class per subject')
     if (!yearMatches(item.classGroup, input.schoolYear)) throw new Error('School year must match the assigned class')
+    const classSettings = course(id, item)
     subjectSettings[id] = {
-      ...existing.subjectSettings?.[id], ...course(id, item),
+      ...existing.subjectSettings?.[id], ...classSettings,
+      studentExamBoard: studentExamBoard(item.studentExamBoard, classSettings.examBoard),
       grade: clean(item.grade, 40), texts: clean(item.texts, 500),
       poems: clean(item.poems, 500), notes: clean(item.notes, 1000)
     }
@@ -52,6 +63,7 @@ function studentFields(input, existing = {}) {
   const schoolYear = clean(input.schoolYear, 40)
   return {
     schoolYear, subjects: Object.keys(subjectSettings), subjectSettings,
+    hideMaterialsBeforeRegistration: true,
     ...(schoolYear !== existing.schoolYear ? { schoolYearSetAt: FieldValue.serverTimestamp() } : {})
   }
 }

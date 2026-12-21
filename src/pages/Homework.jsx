@@ -28,15 +28,41 @@ const getHiddenHomeworkTitleKeywords = (studentData) => {
     .filter(Boolean)
 }
 
+const getDateValue = (value) => {
+  if (!value) return null
+  const date = value.toDate ? value.toDate() : new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+const getCalendarDateValue = (value) => {
+  const date = getDateValue(value)
+  return date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : null
+}
+
+const getHomeworkDate = (homework) => (
+  getDateValue(homework.dueDate) ||
+  getDateValue(homework.date) ||
+  getDateValue(homework.createdAt) ||
+  getDateValue(homework.uploadedAt)
+)
+
 const isHomeworkHiddenForStudent = (homework, studentData) => {
   if (getHiddenHomeworkIds(studentData).has(String(homework.id))) {
     return true
   }
 
   const title = String(homework.title || '').toLowerCase()
-  return title
-    ? getHiddenHomeworkTitleKeywords(studentData).some((keyword) => title.includes(keyword))
-    : false
+  if (title && getHiddenHomeworkTitleKeywords(studentData).some((keyword) => title.includes(keyword))) {
+    return true
+  }
+
+  if (studentData?.hideMaterialsBeforeRegistration) {
+    const registrationDate = getCalendarDateValue(studentData.createdAt)
+    const homeworkDate = getCalendarDateValue(getHomeworkDate(homework))
+    if (registrationDate && homeworkDate && homeworkDate < registrationDate) return true
+  }
+
+  return false
 }
 
 function HomeworkSubmissionGuide() {

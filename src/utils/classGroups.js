@@ -139,6 +139,7 @@ export const buildClassGroupRecords = (students, subjects) => {
       const setting = settings[subjectId] || {}
       const tierLabel = normalizeTierLabel(subjectId, setting.tier) || (isEnglishSubjectId(subjectId) ? 'All' : 'Unassigned')
       const examBoard = String(setting.examBoard || '').trim() || null
+      const studentExamBoard = String(setting.studentExamBoard || examBoard || '').trim() || null
       if (!yearMatches(setting.classGroup, student.schoolYear)) continue
       const groupId = courseId(subjectId, setting)
       const existing = groups.get(groupId) || {
@@ -156,7 +157,7 @@ export const buildClassGroupRecords = (students, subjects) => {
         id: student.id,
         name: getStudentDisplayName(student),
         email: student.email || '',
-        examBoard,
+        examBoard: studentExamBoard,
         tier: tierLabel === 'All' ? null : tierLabel
       })
       groups.set(groupId, existing)

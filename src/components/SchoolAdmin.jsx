@@ -47,6 +47,8 @@ function Input({ title, value, change, ...props }) {
 }
 
 function AccountFields({ draft, patch }) {
+  const registrationDate = draft.createdAt?.toDate ? draft.createdAt.toDate() : (draft.createdAt ? new Date(draft.createdAt) : null)
+  const canUseRegistrationDate = registrationDate && !Number.isNaN(registrationDate.getTime())
   return <div className={`grid gap-4 sm:grid-cols-2 ${draft.action === 'createTutor' ? 'lg:grid-cols-3' : ''}`}>
     <Input title="Full name" required autoComplete="off" value={draft.name} change={name => patch({ name })} />
     <Input title="Login email" type="email" required autoComplete="off" maxLength={254} value={draft.email} change={email => patch({ email })} />
@@ -54,6 +56,14 @@ function AccountFields({ draft, patch }) {
       value={draft.password} change={password => patch({ password })} />}
     {draft.action === 'saveStudent' && <Input title="School year" placeholder="Year 11" maxLength={40}
       value={draft.schoolYear} change={schoolYear => patch({ schoolYear })} />}
+    {draft.action === 'saveStudent' && <div className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <p className="text-sm font-semibold text-amber-950">Homework and recording visibility</p>
+      <p className="mt-1 text-sm text-amber-900">
+        {canUseRegistrationDate
+          ? `Homework and recordings dated before ${registrationDate.toLocaleDateString('en-GB')} are hidden automatically.`
+          : 'Previous homework and recordings will be hidden automatically after this account is created.'}
+      </p>
+    </div>}
   </div>
 }
 
@@ -85,6 +95,14 @@ function Enrolments({ draft, patch, classes, teachers }) {
         </div>
         {current && <p className="text-sm text-indigo-800">{tutorNames(teachers, current)} · {current.timetable || 'Time to be set'}</p>}
         <Input title="Current working grade" maxLength={40} value={item.grade} change={grade => update(index, { grade })} />
+        <label className="block text-sm font-medium">Student exam board
+          <select className={field} required value={item.studentExamBoard || item.examBoard || ''}
+            onChange={e => update(index, { studentExamBoard: e.target.value })}>
+            <option value="" disabled>Choose exam board</option>
+            <option>AQA</option>
+            <option>Edexcel</option>
+          </select>
+        </label>
         {item.subjectId?.startsWith('english_') && <>
           <Input title="English texts" maxLength={500} value={item.texts} change={texts => update(index, { texts })} />
           <Input title="Poems" maxLength={500} value={item.poems} change={poems => update(index, { poems })} />
@@ -114,7 +132,7 @@ function ClassFields({ draft, patch, subjects, teachers }) {
       </label>
       <label>Exam board
         <select className={field} disabled={draft.editing} value={draft.examBoard} onChange={e => patch({ examBoard: e.target.value, tutorIds: [] })}>
-          <option>AQA</option><option>Edexcel</option>
+          <option>AQA</option>{!draft.subjectId?.startsWith('english_') && <option>Edexcel</option>}
         </select>
       </label>
       {draft.tier && <label>Tier
@@ -220,7 +238,7 @@ function TutorSubjects({ draft, patch, subjects, classes }) {
                 <select aria-label={name + ' exam board'} required className={field} value={selected.examBoard}
                   onChange={e => update(id, { examBoard: e.target.value, classGroup: '' })}>
                   <option value="" disabled>Choose board</option>
-                  <option>AQA</option><option>Edexcel</option>
+                  <option>AQA</option>{!english && <option>Edexcel</option>}
                 </select>
               </label>
               {english ? <div>Tier<p className="mt-1.5 py-2.5">All levels</p></div> : <label>Tier
@@ -287,8 +305,9 @@ function PersonRow({ person, isTutor, subjectName, readOnly, edit }) {
       {person.subjects?.map(id => {
         const route = isTutor ? teacherRoute(person, id) : person.subjectSettings?.[id]
         const tier = route?.tier === 'all-levels' ? '' : route?.tier
+        const board = isTutor ? route?.examBoard : (route?.studentExamBoard || route?.examBoard)
         return <span key={id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white py-0.5 pl-0.5 pr-2 text-xs font-medium text-slate-700">
-          <SubjectMark id={id} compact />{[subjectName(id), isTutor && route?.examBoard, tier, route?.classGroup && groupLabel(route.classGroup)].filter(Boolean).join(' · ')}
+          <SubjectMark id={id} compact />{[subjectName(id), board, tier, route?.classGroup && groupLabel(route.classGroup)].filter(Boolean).join(' · ')}
         </span>
       })}
     </div>
@@ -365,7 +384,9 @@ export default function SchoolAdmin() {
   const editStudent = student => start({
     action: 'saveStudent', uid: student?.id, name: student ? label(student) : '',
     email: student?.email, schoolYear: student?.schoolYear,
-    classes: student ? (student.subjects || []).map(subjectId => ({ ...student.subjectSettings?.[subjectId], subjectId })) : [{}]
+    createdAt: student?.createdAt || null,
+    classes: student ? (student.subjects || []).map(subjectId => ({ ...student.subjectSettings?.[subjectId], subjectId,
+      studentExamBoard: student.subjectSettings?.[subjectId]?.studentExamBoard || student.subjectSettings?.[subjectId]?.examBoard || '' })) : [{}]
   })
   const editClass = c => start({ action: 'saveClass', editing: Boolean(c), examBoard: 'AQA', tier: 'Higher',
     ...c, tutorIds: c ? teachers.filter(t => assigned(t, c)).map(t => t.id) : [] })

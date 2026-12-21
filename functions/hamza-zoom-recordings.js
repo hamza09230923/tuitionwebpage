@@ -4,7 +4,7 @@ const {
   CompleteMultipartUploadCommand, AbortMultipartUploadCommand
 } = require('@aws-sdk/client-s3')
 const { FieldValue, Timestamp } = require('firebase-admin/firestore')
-const { courseKey, teacherCourse } = require('./course.mjs')
+const { courseKey, teacherCourse } = require('./course.cjs')
 const { assertTeacherClassMaterialAccess } = require('./teacher-material-access')
 
 // Verified against Hamza's MySchola tutor account and existing class links.

@@ -184,6 +184,11 @@ const getDateFromFirestoreValue = (value) => {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+const getCalendarDateFromFirestoreValue = (value) => {
+  const date = getDateFromFirestoreValue(value)
+  return date ? new Date(date.getFullYear(), date.getMonth(), date.getDate()) : null
+}
+
 const getHiddenIds = (studentData, fieldName) => {
   const hiddenIds = Array.isArray(studentData?.[fieldName]) ? studentData[fieldName] : []
   return new Set(hiddenIds.map((id) => String(id)))
@@ -203,9 +208,24 @@ const isItemHiddenForStudent = (item, studentData, idFieldName, titleFieldName) 
   }
 
   const title = String(item.title || '').toLowerCase()
-  return title
-    ? getHiddenTitleKeywords(studentData, titleFieldName).some((keyword) => title.includes(keyword))
-    : false
+  if (title && getHiddenTitleKeywords(studentData, titleFieldName).some((keyword) => title.includes(keyword))) {
+    return true
+  }
+
+  if (studentData?.hideMaterialsBeforeRegistration) {
+    const registrationDate = getCalendarDateFromFirestoreValue(studentData.createdAt)
+    const materialDate = idFieldName === 'hiddenHomeworkIds'
+      ? getCalendarDateFromFirestoreValue(item.dueDate) ||
+        getCalendarDateFromFirestoreValue(item.date) ||
+        getCalendarDateFromFirestoreValue(item.createdAt) ||
+        getCalendarDateFromFirestoreValue(item.uploadedAt)
+      : getCalendarDateFromFirestoreValue(item.date) ||
+        getCalendarDateFromFirestoreValue(item.createdAt) ||
+        getCalendarDateFromFirestoreValue(item.uploadedAt)
+    if (registrationDate && materialDate && materialDate < registrationDate) return true
+  }
+
+  return false
 }
 
 
@@ -875,12 +895,13 @@ function StudentDashboard() {
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {subjects.map(subject => {
                 const info = student?.subjectSettings?.[subject.id] || {}
+                const assignedTexts = info.texts || info.text || info.literatureTexts || info.setTexts || info.books
                 const fields = [
                   ['Class', groupLabel(info.classGroup)],
-                  ['Exam board', info.examBoard || 'Not set'],
+                  ['Exam board', info.studentExamBoard || info.examBoard],
                   ['Tier', !subject.id.startsWith('english_') && info.tier],
                   ['Working grade', info.grade || 'Not set'],
-                  ['Texts', info.texts], ['Poetry', info.poems || info.anthology],
+                  ['Texts', assignedTexts], ['Poetry', info.poems || info.anthology],
                   ['Timetable', getClassTime(subject, info)]
                 ]
                 return <article key={subject.id} className="min-w-0 rounded-xl bg-blue-50/60 p-4">

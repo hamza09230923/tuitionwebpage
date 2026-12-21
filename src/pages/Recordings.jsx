@@ -44,6 +44,12 @@ const getHiddenRecordingTitleKeywords = (studentData) => {
     .filter(Boolean)
 }
 
+const getCalendarDate = (value) => {
+  if (!value) return null
+  const date = value.toDate ? value.toDate() : new Date(value)
+  return Number.isNaN(date.getTime()) ? null : new Date(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
 const isRecordingHiddenForStudent = (recording, studentData) => {
   const hiddenIds = getHiddenRecordingIds(studentData)
   if (hiddenIds.has(String(recording.id))) {
@@ -51,11 +57,19 @@ const isRecordingHiddenForStudent = (recording, studentData) => {
   }
 
   const title = String(recording.title || '').toLowerCase()
-  if (!title) {
-    return false
+  if (title && getHiddenRecordingTitleKeywords(studentData).some((keyword) => title.includes(keyword))) {
+    return true
   }
 
-  return getHiddenRecordingTitleKeywords(studentData).some((keyword) => title.includes(keyword))
+  if (studentData?.hideMaterialsBeforeRegistration) {
+    const registrationDate = getCalendarDate(studentData.createdAt)
+    const recordingDate = getCalendarDate(recording.date) ||
+      getCalendarDate(recording.createdAt) ||
+      getCalendarDate(recording.uploadedAt)
+    if (registrationDate && recordingDate && recordingDate < registrationDate) return true
+  }
+
+  return false
 }
 
 function Recordings() {

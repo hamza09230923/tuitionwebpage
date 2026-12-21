@@ -1,10 +1,32 @@
-const { courseKey, yearMatches, teacherCourse } = require('./course.mjs')
+const { courseKey, yearMatches, teacherCourse } = require('./course.cjs')
 const { assertTeacherClassMaterialAccess, canManageClassMaterials } = require('./teacher-material-access')
 
 const collections = {
   recording: ['recordings', 'studentRecordings'],
   homework: ['homeworks', 'studentHomeworks'],
   resource: ['resources', 'studentResources']
+}
+
+const materialDate = (material, type) => {
+  const values = type === 'homework'
+    ? [material.dueDate, material.date, material.createdAt, material.uploadedAt]
+    : [material.date, material.createdAt, material.uploadedAt]
+  for (const value of values) {
+    if (!value) continue
+    const date = typeof value.toDate === 'function' ? value.toDate() : new Date(value)
+    if (!Number.isNaN(date.getTime())) return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  }
+  return null
+}
+
+const isPreRegistrationMaterial = (material, type, profile) => {
+  if (type !== 'homework' && type !== 'recording') return false
+  if (!profile?.hideMaterialsBeforeRegistration || !profile.createdAt) return false
+  const registration = typeof profile.createdAt.toDate === 'function' ? profile.createdAt.toDate() : new Date(profile.createdAt)
+  if (Number.isNaN(registration.getTime())) return false
+  const registrationDate = new Date(registration.getFullYear(), registration.getMonth(), registration.getDate())
+  const itemDate = materialDate(material, type)
+  return Boolean(itemDate && itemDate < registrationDate)
 }
 
 function matchesCourse(settings, material) {
@@ -59,6 +81,7 @@ async function listMaterials(db, viewer, subjectId, types) {
       return snapshot.docs.flatMap(doc => {
         const item = doc.data()
         if (!mayReadMaterial(viewer, type, source, doc.id, item)) return []
+        if (isPreRegistrationMaterial(item, type, viewer.profile)) return []
         const row = { ...item, id: doc.id, sourceCollection: source }
         for (const key of ['date', 'createdAt', 'dueDate', 'approvedAt', 'updatedAt']) {
           if (row[key]?.toDate) row[key] = row[key].toDate().toISOString()

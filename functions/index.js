@@ -1,4 +1,4 @@
-const { classGroup, courseKey, yearMatches } = require('./course.mjs')
+const { classGroup, courseKey, yearMatches } = require('./course.cjs')
 const { listMaterials, mayReadMaterial } = require('./material-access')
 const { manageSchool, rosterEntry } = require('./school')
 const admin = require('firebase-admin')
