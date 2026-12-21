@@ -26,7 +26,7 @@ import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firesto
 import { getStudentSubjectIds, isTutorialStudent } from '../utils/studentAccess'
 import { matchesStudentMaterialRoute } from '../utils/studentMaterialAccess'
 import { getCanonicalSubjectName, isCrashCourseSubject } from '../utils/subjectMetadata'
-import { getClassTime, resolveStudentZoomLink } from '../utils/classGroups'
+import { getClassTime, getStudentExamBoard, resolveStudentZoomLink } from '../utils/classGroups'
 import { getAqaTopicTracker } from '../utils/resourceTopics'
 
 // Function to get subject icon based on subject name
@@ -898,7 +898,7 @@ function StudentDashboard() {
                 const assignedTexts = info.texts || info.text || info.literatureTexts || info.setTexts || info.books
                 const fields = [
                   ['Class', groupLabel(info.classGroup)],
-                  ['Exam board', info.studentExamBoard || info.examBoard],
+                  ['Exam board', getStudentExamBoard(info)],
                   ['Tier', !subject.id.startsWith('english_') && info.tier],
                   ['Working grade', info.grade || 'Not set'],
                   ['Texts', assignedTexts], ['Poetry', info.poems || info.anthology],

@@ -68,7 +68,7 @@ test('unrestricted older materials remain shared', () => {
 })
 
 test('directory and timetables keep boards and named classes separate', async () => {
-  const { buildClassGroupRecords, getClassTime } = await import('./classGroups.js')
+  const { buildClassGroupRecords, getClassTime, getStudentExamBoard } = await import('./classGroups.js')
   const subject = { id: subjectId, name: 'Maths', classTimes: { 'aqa-higher:y10-b': 'Tuesday' } }
   const students = [['AQA', 'y10-a'], ['AQA', 'y10-b'], ['Edexcel', 'y10-a']].map(([examBoard, classGroup], id) => ({
     id: String(id), schoolYear: 'Year 10', subjects: [subjectId],
@@ -79,6 +79,19 @@ test('directory and timetables keep boards and named classes separate', async ()
   assert.equal(getClassTime(subject, students[1].subjectSettings[subjectId]), 'Tuesday')
   assert.equal(getClassTime(subject, students[0].subjectSettings[subjectId]), 'Saturday 10:00 AM - 11:00 AM (UK)')
   assert.equal(matchesStudentMaterialRoute({ subjectId, ...students[0].subjectSettings[subjectId] }, students[1]), false)
+  assert.equal(getStudentExamBoard({ examBoard: ' AQA ' }), 'AQA')
+  assert.equal(getStudentExamBoard({ examBoard: 'AQA', studentExamBoard: ' OCR ' }), 'OCR')
+})
+
+test('class groups retain each student exam-board choice', async () => {
+  const { buildClassGroupRecords } = await import('./classGroups.js')
+  const subject = { id: subjectId, name: 'Maths' }
+  const students = [
+    { id: 'one', name: 'One', schoolYear: 'Year 10', subjects: [subjectId], subjectSettings: { [subjectId]: { examBoard: 'Edexcel', studentExamBoard: 'AQA', tier: 'Higher', classGroup: 'y10-a' } } },
+    { id: 'two', name: 'Two', schoolYear: 'Year 10', subjects: [subjectId], subjectSettings: { [subjectId]: { examBoard: 'Edexcel', studentExamBoard: 'OCR', tier: 'Higher', classGroup: 'y10-a' } } }
+  ]
+  const [group] = buildClassGroupRecords(students, [subject])
+  assert.deepEqual(group.students.map(student => student.examBoard), ['AQA', 'OCR'])
 })
 
 test('group lessons follow the public timetable for every board and tier', async () => {

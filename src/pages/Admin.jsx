@@ -3617,7 +3617,7 @@ function Admin() {
                                 <tr className="text-left text-indigo-800">
                                   <th className="py-2 pr-4">Subject</th>
                                   <th className="py-2 pr-4">Tier</th>
-                                  <th className="py-2 pr-4">Exam board</th>
+                                  <th className="py-2 pr-4">Student exam board</th>
                                   <th className="py-2">Zoom</th>
                                 </tr>
                               </thead>
@@ -3707,7 +3707,7 @@ function Admin() {
                                   <tr className="text-left text-gray-500">
                                     <th className="py-2 pr-4">Student</th>
                                     <th className="py-2 pr-4">Email</th>
-                                    <th className="py-2">Exam board</th>
+                                    <th className="py-2">Student exam board</th>
                                   </tr>
                                 </thead>
                                 <tbody>

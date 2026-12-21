@@ -27,6 +27,10 @@ export const getStudentDisplayName = (student) => (
   student?.displayName || student?.name || student?.studentName || student?.email || student?.id || 'Unknown student'
 )
 
+export const getStudentExamBoard = (settings = {}) => (
+  String(settings.studentExamBoard || settings.examBoard || '').trim() || null
+)
+
 export const isEnglishSubjectId = (subjectId) => String(subjectId || '').startsWith('english_')
 
 export const isTieredSubjectId = (subjectId) => (
@@ -139,7 +143,7 @@ export const buildClassGroupRecords = (students, subjects) => {
       const setting = settings[subjectId] || {}
       const tierLabel = normalizeTierLabel(subjectId, setting.tier) || (isEnglishSubjectId(subjectId) ? 'All' : 'Unassigned')
       const examBoard = String(setting.examBoard || '').trim() || null
-      const studentExamBoard = String(setting.studentExamBoard || examBoard || '').trim() || null
+      const studentExamBoard = getStudentExamBoard(setting)
       if (!yearMatches(setting.classGroup, student.schoolYear)) continue
       const groupId = courseId(subjectId, setting)
       const existing = groups.get(groupId) || {
