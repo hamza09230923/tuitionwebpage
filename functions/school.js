@@ -25,9 +25,10 @@ function course(subjectId, settings) {
   return { examBoard, tier, classGroup: group }
 }
 
-function studentExamBoard(value, fallback) {
-  const board = clean(value || fallback, 20)
-  if (!['AQA', 'Edexcel'].includes(board)) throw new Error('Select a student exam board')
+function studentExamBoard(value) {
+  const board = clean(value, 20)
+  if (!board) return null
+  if (!['AQA', 'Edexcel', 'OCR'].includes(board)) throw new Error('Select a valid student exam board')
   return board
 }
 
@@ -55,7 +56,7 @@ function studentFields(input, existing = {}) {
     const classSettings = course(id, item)
     subjectSettings[id] = {
       ...existing.subjectSettings?.[id], ...classSettings,
-      studentExamBoard: studentExamBoard(item.studentExamBoard, classSettings.examBoard),
+      studentExamBoard: studentExamBoard(item.studentExamBoard),
       grade: clean(item.grade, 40), texts: clean(item.texts, 500),
       poems: clean(item.poems, 500), notes: clean(item.notes, 1000)
     }

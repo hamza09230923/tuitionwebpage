@@ -96,11 +96,12 @@ function Enrolments({ draft, patch, classes, teachers }) {
         {current && <p className="text-sm text-indigo-800">{tutorNames(teachers, current)} · {current.timetable || 'Time to be set'}</p>}
         <Input title="Current working grade" maxLength={40} value={item.grade} change={grade => update(index, { grade })} />
         <label className="block text-sm font-medium">Student exam board
-          <select className={field} required value={item.studentExamBoard || item.examBoard || ''}
+          <select className={field} value={item.studentExamBoard || ''}
             onChange={e => update(index, { studentExamBoard: e.target.value })}>
-            <option value="" disabled>Choose exam board</option>
+            <option value="">Not set</option>
             <option>AQA</option>
             <option>Edexcel</option>
+            <option>OCR</option>
           </select>
         </label>
         {item.subjectId?.startsWith('english_') && <>
@@ -386,7 +387,7 @@ export default function SchoolAdmin() {
     email: student?.email, schoolYear: student?.schoolYear,
     createdAt: student?.createdAt || null,
     classes: student ? (student.subjects || []).map(subjectId => ({ ...student.subjectSettings?.[subjectId], subjectId,
-      studentExamBoard: student.subjectSettings?.[subjectId]?.studentExamBoard || student.subjectSettings?.[subjectId]?.examBoard || '' })) : [{}]
+      studentExamBoard: student.subjectSettings?.[subjectId]?.studentExamBoard || '' })) : [{}]
   })
   const editClass = c => start({ action: 'saveClass', editing: Boolean(c), examBoard: 'AQA', tier: 'Higher',
     ...c, tutorIds: c ? teachers.filter(t => assigned(t, c)).map(t => t.id) : [] })
